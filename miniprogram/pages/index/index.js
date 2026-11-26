@@ -1,0 +1,463 @@
+import init, { detect_quad, warp, enhance, resize } from '../../pkg/paper_flat.js'
+import { drawSample } from '../../utils/sample.js'
+import {
+  canvasToFile,
+  fitSize,
+  loadPixels,
+  promisify,
+  putPixels,
+  queryCanvas,
+  windowInfo,
+} from '../../utils/image.js'
+import { drawPrinted, ocrSupported, recognize } from '../../utils/ocr.js'
+
+// Longest side of the working image. Bigger costs memory and time on the phone.
+const MAX_SIDE = 2000
+// Longest side of the copy used to find the page.
+const DETECT_SIDE = 480
+// How close (CSS px) a touch must be to a corner to grab it.
+const HANDLE_HIT = 40
+
+const MODES = [
+  { key: 'original', label: '原图', code: 0 },
+  { key: 'gray', label: '灰度', code: 1 },
+  { key: 'enhance', label: '增强', code: 2 },
+  { key: 'bw', label: '黑白', code: 3 },
+]
+
+// Pixel buffers stay out of `data`: setData would copy them to the view layer.
+const state = {
+  src: null, // { data, width, height } photo, at most MAX_SIDE
+  quad: null, // [tlx, tly, trx, try, brx, bry, blx, bly] in src pixels
+  flat: null, // { data, width, height } flattened page
+  view: null, // editor canvas
+  result: null, // result canvas node
+  px: null, // RGBA of the flattened page in the current mode
+  lines: [], // recognised text lines { text, box }
+  ocrRun: 0, // bumped per flatten, so a late OCR result for an older page is dropped
+  drag: -1,
+  frame: false,
+  ms: {},
+}
+
+let wasm = null
+function ensureWasm() {
+  // WXWebAssembly.instantiate takes a path inside the code package.
+  wasm = wasm || init({ module_or_path: '/pkg/paper_flat_bg.wasm' })
+  return wasm
+}
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+const corners = (q) => [0, 1, 2, 3].map((i) => [q[2 * i], q[2 * i + 1]])
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
+const fullQuad = ({ width: w, height: h }) => [0, 0, w - 1, 0, w - 1, h - 1, 0, h - 1]
+
+function timed(key, fn) {
+  const t0 = Date.now()
+  const out = fn()
+  state.ms[key] = Date.now() - t0
+  return out
+}
+
+/** Display size that fits an image of `width` x `height` on screen. */
+function viewSize(width, height) {
+  const { windowWidth, windowHeight } = windowInfo()
+  const scale = Math.min((windowWidth - 32) / width, (windowHeight * 0.6) / height)
+  return { scale, viewW: Math.round(width * scale), viewH: Math.round(height * scale) }
+}
+
+Page({
+  data: {
+    stage: 'empty', // empty | edit | result
+    ready: false,
+    busy: false,
+    status: '正在加载 wasm…',
+    viewW: 0,
+    viewH: 0,
+    resultW: 0,
+    resultH: 0,
+    modeOptions: MODES.map((m) => ({ value: m.key, label: m.label })),
+    mode: 'enhance',
+    timings: '',
+    quad: [],
+    found: false,
+    resultSize: '',
+    sampleCorners: [],
+    ocr: 'idle', // idle | running | done | unsupported | error
+    ocrText: '',
+    ocrCount: 0,
+    hasBoxes: false, // some line came with a position, so it can be redrawn in print
+    printed: false,
+    textVisible: false,
+  },
+
+  async onLoad() {
+    try {
+      await ensureWasm()
+      this.setData({ ready: true, status: '拍一张文档照片，或者先用示例图试试' })
+    } catch (e) {
+      this.fail('wasm 加载失败', e)
+    }
+  },
+
+  fail(what, e) {
+    console.error(what, e)
+    const reason = (e && (e.message || e.errMsg)) || String(e)
+    this.setData({ busy: false, status: `${what}：${reason}` })
+  },
+
+  setDataAsync(data) {
+    return new Promise((resolve) => this.setData(data, resolve))
+  },
+
+  onChoose() {
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: ['camera', 'album'],
+      sizeType: ['compressed'],
+      success: (r) => this.openImage(() => loadPixels(r.tempFiles[0].tempFilePath, MAX_SIDE)),
+      fail: (e) => {
+        if (!/cancel/.test(e.errMsg)) this.fail('选择图片失败', e)
+      },
+    })
+  },
+
+  onSample() {
+    this.openImage(() => {
+      const sample = drawSample()
+      this.setData({ sampleCorners: sample.corners.map(Math.round) })
+      return sample
+    })
+  },
+
+  async openImage(load) {
+    try {
+      this.setData({ busy: true, status: '正在读取图片…' })
+      await ensureWasm()
+      const src = await load()
+      state.src = src
+      state.ms = {}
+
+      const small = fitSize(src.width, src.height, DETECT_SIDE)
+      const q = timed('detect', () => {
+        const px = resize(src.data, src.width, src.height, small.width, small.height)
+        return detect_quad(px, small.width, small.height)
+      })
+      const found = q.length === 8
+      const sx = src.width / small.width
+      const sy = src.height / small.height
+      state.quad = found
+        ? Array.from(q, (v, i) =>
+            i % 2 === 0 ? clamp(v * sx, 0, src.width - 1) : clamp(v * sy, 0, src.height - 1),
+          )
+        : fullQuad(src)
+
+      this.setData({ found, quad: state.quad.map(Math.round), timings: `找边 ${state.ms.detect}ms` })
+      // Edge found: go straight to the flattened, enhanced page; 「调整」 there reopens the editor.
+      if (found) return this.flatten()
+      await this.showEditor()
+      this.setData({ busy: false, status: '没找到文档边缘，请拖动四个角对齐文档，然后点「拉平」' })
+    } catch (e) {
+      this.fail('打开图片失败', e)
+    }
+  },
+
+  async showEditor() {
+    const { src } = state
+    const { scale, viewW, viewH } = viewSize(src.width, src.height)
+    await this.setDataAsync({ stage: 'edit', viewW, viewH })
+    const canvas = await queryCanvas(this, 'view')
+    const dpr = windowInfo().pixelRatio
+    const pw = Math.round(viewW * dpr)
+    const ph = Math.round(viewH * dpr)
+    canvas.width = pw
+    canvas.height = ph
+    const ctx = canvas.getContext('2d')
+    // Scale the photo to the canvas once; redraws during a drag only put these pixels back.
+    const img = putPixels(ctx, resize(src.data, src.width, src.height, pw, ph), pw, ph)
+    state.view = { canvas, ctx, img, scale, dpr }
+    this.drawEditor()
+  },
+
+  drawEditor() {
+    const { ctx, img, scale, dpr } = state.view
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.putImageData(img, 0, 0)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+    const pts = corners(state.quad).map(([x, y]) => [x * scale, y * scale])
+    ctx.beginPath()
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
+    ctx.closePath()
+    ctx.fillStyle = 'rgba(0, 82, 217, 0.15)'
+    ctx.fill()
+    ctx.lineWidth = 2
+    ctx.strokeStyle = '#0052d9'
+    ctx.stroke()
+    pts.forEach(([x, y], i) => {
+      ctx.beginPath()
+      ctx.arc(x, y, i === state.drag ? 16 : 11, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
+      ctx.fill()
+      ctx.stroke()
+    })
+    this.setData({ quad: state.quad.map(Math.round) })
+  },
+
+  // Redraw at most once per frame while dragging.
+  requestDraw() {
+    if (state.frame) return
+    state.frame = true
+    state.view.canvas.requestAnimationFrame(() => {
+      state.frame = false
+      this.drawEditor()
+    })
+  },
+
+  onTouchStart(e) {
+    const t = e.touches[0]
+    const { scale } = state.view
+    let best = -1
+    let bestDist = HANDLE_HIT
+    corners(state.quad).forEach(([x, y], i) => {
+      const d = Math.hypot(x * scale - t.x, y * scale - t.y)
+      if (d < bestDist) {
+        bestDist = d
+        best = i
+      }
+    })
+    state.drag = best
+    if (best >= 0) this.requestDraw()
+  },
+
+  onTouchMove(e) {
+    if (state.drag < 0) return
+    const t = e.touches[0]
+    const { scale } = state.view
+    const { width, height } = state.src
+    state.quad[state.drag * 2] = clamp(t.x / scale, 0, width - 1)
+    state.quad[state.drag * 2 + 1] = clamp(t.y / scale, 0, height - 1)
+    this.requestDraw()
+  },
+
+  onTouchEnd() {
+    if (state.drag < 0) return
+    state.drag = -1
+    this.requestDraw()
+  },
+
+  onResetQuad() {
+    state.quad = fullQuad(state.src)
+    this.drawEditor()
+  },
+
+  /** Sets the corners from the automated test. */
+  setQuad(quad) {
+    state.quad = quad.slice()
+    this.drawEditor()
+  },
+
+  onFlatten() {
+    this.flatten()
+  },
+
+  async flatten() {
+    try {
+      this.setData({ busy: true, status: '正在拉平…' })
+      const { src, quad } = state
+      const [tl, tr, br, bl] = corners(quad)
+      // Output keeps the page's proportions: the longer of each pair of opposite edges.
+      const size = fitSize(
+        Math.max(dist(tl, tr), dist(bl, br)),
+        Math.max(dist(tl, bl), dist(tr, br)),
+        MAX_SIDE,
+      )
+      const data = timed('warp', () =>
+        warp(src.data, src.width, src.height, Float32Array.from(quad), size.width, size.height),
+      )
+      if (data.length === 0) throw new Error('四个角不能构成四边形，请重新调整')
+      state.flat = { data, ...size }
+      state.lines = []
+      await this.setDataAsync({
+        stage: 'result',
+        resultSize: `${size.width}×${size.height}`,
+        ocr: 'idle',
+        ocrText: '',
+        ocrCount: 0,
+        hasBoxes: false,
+        printed: false,
+      })
+      await this.renderResult()
+      this.runOcr()
+    } catch (e) {
+      this.fail('拉平失败', e)
+    }
+  },
+
+  /** Recognises the text of the current page in the background. */
+  async runOcr() {
+    const run = ++state.ocrRun
+    if (!ocrSupported()) {
+      this.setData({ ocr: 'unsupported' })
+      return
+    }
+    try {
+      this.setData({ ocr: 'running' })
+      const { px, flat } = state
+      const t0 = Date.now()
+      const lines = await recognize(px, flat.width, flat.height)
+      if (run !== state.ocrRun) return
+      state.ms.ocr = Date.now() - t0
+      this.applyOcr(lines)
+    } catch (e) {
+      if (run !== state.ocrRun) return
+      console.error('OCR', e)
+      this.setData({ ocr: 'error' })
+    }
+  },
+
+  /** Takes recognised lines `{ text, box }`; the automated test calls this with fixed lines. */
+  applyOcr(lines) {
+    state.lines = lines
+    this.setData({
+      ocr: 'done',
+      ocrText: lines.map((l) => l.text).join('\n'),
+      ocrCount: lines.length,
+      hasBoxes: lines.some((l) => l.box),
+    })
+    if (this.data.printed) this.drawResult()
+  },
+
+  async renderResult() {
+    const { flat } = state
+    const mode = MODES.find((m) => m.key === this.data.mode)
+    const px = timed('enhance', () => enhance(flat.data, flat.width, flat.height, mode.code))
+    const { scale, viewW, viewH } = viewSize(flat.width, flat.height)
+    await this.setDataAsync({ resultW: viewW, resultH: viewH })
+    // Full-resolution pixels on the canvas, scaled down by CSS, so saving keeps every pixel.
+    const canvas = await queryCanvas(this, 'result')
+    canvas.width = flat.width
+    canvas.height = flat.height
+    state.result = canvas
+    state.px = px
+    this.drawResult()
+    const { detect, warp: w, enhance: en } = state.ms
+    this.setData({
+      busy: false,
+      status: scale < 1 ? '点图片可放大查看，保存时导出原尺寸' : '点图片可放大查看',
+      timings: `找边 ${detect}ms · 拉平 ${w}ms · ${mode.label} ${en}ms`,
+    })
+  },
+
+  /** Puts the current pixels on the result canvas, with printed text over them if switched on. */
+  drawResult() {
+    const { result, px, flat, lines } = state
+    const ctx = result.getContext('2d')
+    putPixels(ctx, px, flat.width, flat.height)
+    if (this.data.printed) drawPrinted(ctx, px, flat.width, flat.height, lines)
+  },
+
+  onPrintedChange(e) {
+    this.setData({ printed: e.detail.value }, () => this.drawResult())
+  },
+
+  onShowText() {
+    this.setData({ textVisible: true })
+  },
+
+  onTextVisible(e) {
+    this.setData({ textVisible: e.detail.visible })
+  },
+
+  onCopyText() {
+    wx.setClipboardData({ data: this.data.ocrText })
+  },
+
+  onModeChange(e) {
+    this.changeMode(e.detail.value)
+  },
+
+  async changeMode(mode) {
+    if (mode === this.data.mode || this.data.busy) return
+    try {
+      await this.setDataAsync({ mode, busy: true })
+      await this.renderResult()
+    } catch (err) {
+      this.fail('处理失败', err)
+    }
+  },
+
+  /** Writes the result canvas to a temporary JPEG and returns its path. */
+  exportFile() {
+    return canvasToFile(state.result)
+  },
+
+  onSave() {
+    this.save()
+  },
+
+  async save() {
+    try {
+      const filePath = await this.exportFile()
+      await promisify(wx.saveImageToPhotosAlbum, { filePath })
+      wx.showToast({ title: '已保存到相册' })
+    } catch (e) {
+      const msg = (e && e.errMsg) || ''
+      if (/auth|deny/.test(msg)) {
+        wx.showModal({
+          title: '需要相册权限',
+          content: '保存图片需要允许访问相册，可以在设置里打开',
+          confirmText: '去设置',
+          success: (r) => r.confirm && wx.openSetting(),
+        })
+      } else if (!/cancel/.test(msg)) {
+        this.fail('保存失败', e)
+      }
+    }
+  },
+
+  onPreview() {
+    this.preview()
+  },
+
+  async preview() {
+    try {
+      const path = await this.exportFile()
+      wx.previewImage({ urls: [path] })
+    } catch (e) {
+      this.fail('预览失败', e)
+    }
+  },
+
+  onBackToEdit() {
+    this.backToEdit()
+  },
+
+  async backToEdit() {
+    try {
+      await this.showEditor()
+      this.setData({ status: '拖动四个角调整，然后再点「拉平」' })
+    } catch (e) {
+      this.fail('返回编辑失败', e)
+    }
+  },
+
+  onRestart() {
+    Object.assign(state, { src: null, quad: null, flat: null, view: null, result: null, px: null, lines: [] })
+    state.ocrRun++
+    this.setData({
+      stage: 'empty',
+      ocr: 'idle',
+      ocrText: '',
+      ocrCount: 0,
+      hasBoxes: false,
+      printed: false,
+      textVisible: false,
+      status: '拍一张文档照片，或者先用示例图试试',
+      timings: '',
+      quad: [],
+      sampleCorners: [],
+    })
+  },
+})

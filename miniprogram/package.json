@@ -1,0 +1,10 @@
+{
+  "name": "paper-flat-miniprogram",
+  "private": true,
+  "dependencies": {
+    "tdesign-miniprogram": "^1.18.0"
+  },
+  "scripts": {
+    "postinstall": "rm -rf miniprogram_npm && mkdir -p miniprogram_npm && cp -R node_modules/tdesign-miniprogram/miniprogram_dist miniprogram_npm/tdesign-miniprogram"
+  }
+}

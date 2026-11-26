@@ -1,2 +1,85 @@
-# paper-flat
-paper
+# paper-flat（纸平）
+
+本地文档扫描微信小程序：拍一张文档照片，自动找边、拉平（透视矫正）、增强、识别文字，然后保存到相册。识别出的文字可以复制，也可以在原位置换成印刷体。
+
+图像处理全部用 Rust 写，编译成 WebAssembly，在手机上运行。图片不上传，也不需要服务器。
+
+- `crate/`：Rust 图像处理，用 [wx-wasm-bindgen](https://github.com/BenLocal/wx-wasm-bindgen) 生成小程序能用的绑定
+- `miniprogram/`：小程序工程
+- `test/`：用 miniprogram-automator 在微信开发者工具里跑完整流程
+
+## 构建
+
+```bash
+rustup target add wasm32v1-none
+cargo install --git https://github.com/BenLocal/wx-wasm-bindgen
+./build.sh
+```
+
+生成的 wasm 和 JS 绑定输出到 `miniprogram/pkg/`（没有提交到仓库）。用 `wasm32v1-none` 是因为 iOS 上的 `WXWebAssembly` 只支持 WebAssembly MVP。这个 target 没有 `std`，所以 crate 在 wasm 上是 `no_std` 的。`crate/Cargo.toml` 里的 `wasm-bindgen` 版本必须和 wx-wasm-bindgen 使用的版本一致（当前是 `=0.2.130`）。
+
+Rust 单元测试在主机上跑：
+
+```bash
+cd crate && cargo test
+```
+
+## 在开发者工具中运行
+
+1. 执行 `./build.sh`，再在 `miniprogram/` 里执行 `npm install`。界面用的是 [TDesign](https://tdesign.tencent.com/miniprogram/overview)，`postinstall` 会把它复制到 `miniprogram_npm/`，不用再在开发者工具里点「构建 npm」
+2. 用微信开发者工具导入 `miniprogram/`。`project.config.json` 里的 AppID 是 `touristappid`，现在的开发者工具已经不认这个 ID 了，导入时请选择自己的 AppID 或测试号
+3. 首页点「使用示例图」，可以在没有摄像头的情况下走完整流程
+
+`project.config.json` 打开了「过滤无依赖文件」，`app.json` 打开了组件按需注入（`lazyCodeLoading`）。TDesign 完整有 5MB 多，这样上传时只带用到的组件，主包才能控制在 2MB 以内。`.wasm` 也会被当成无依赖文件，所以用 `packOptions.include` 把 `pkg/` 加了回来。
+
+开发者工具打开工程时，可能会把你选的 AppID 写回 `project.config.json`。提交前要改回 `touristappid`，自己的 AppID 只放在 `project.private.config.json` 里。
+
+## 自动化测试
+
+```bash
+cd test && npm install
+npm run devtools
+```
+
+需要先登录开发者工具，并在 设置 → 安全设置 里打开「服务端口」。如果 CLI 不在 `/Applications/wechatwebdevtools.app/Contents/MacOS/cli`，用 `WECHAT_DEVTOOLS_CLI` 指定。
+
+脚本会用 `touristappid` 打开工程。开发者工具报「不存在此 AppID」时，在 `miniprogram/project.private.config.json`（已被 git 忽略）里写上自己的 AppID：
+
+```json
+{
+  "appid": "wx..."
+}
+```
+
+测试会加载示例图，检查找到的四个角和示例图的真实四个角接近、页面直接进入结果页，然后切换四种模式，用固定的文字行检查印刷体重绘，最后导出 JPEG。VisionKit 在开发者工具里不可用，文字识别本身要在真机上验证。
+
+## 处理流程
+
+| 步骤 | 位置 | 做法 |
+| --- | --- | --- |
+| 读图 | JS | `wx.chooseMedia` 选图，画到离屏 canvas 上读出 RGBA，长边限制在 2000 像素 |
+| 找边 | wasm `detect_quad` | 缩到 480 像素：灰度、模糊、Otsu 阈值，取最大的亮色连通区域，沿两条对角线方向取极值点作为四个角，再往中心收 1% |
+| 调整 | JS | 找到边缘时直接拉平；没找到或在结果页点「调整」时，在 canvas 上拖动四个角 |
+| 拉平 | wasm `warp` | 由四个角解出单应矩阵，逐像素反向映射加双线性插值，输出尺寸取对边长度的较大值 |
+| 增强 | wasm `enhance` | 估计每个位置的纸面亮度（小图上取块最大值、膨胀、模糊），用它去除阴影和光照不均。「增强」保留颜色并拉伸对比度，「黑白」做阈值化 |
+| 识别 | JS `utils/ocr.js` | VisionKit（`wx.createVKSession`，OCR mode 2）在手机本地识别拉平后的图片，每行返回文字和四个角点 |
+| 印刷体 | JS `utils/ocr.js` | 用每行外圈的纸面颜色盖住原文字，再按原来的角度和高度写上印刷体 |
+| 导出 | JS | 原尺寸像素画到结果 canvas 上，`wx.canvasToTempFilePath` 导出后保存到相册 |
+
+wasm 的大小大约 37 KB。在开发者工具里，处理 1200×1600 的示例图耗时为：找边约 15ms，拉平约 45ms，增强约 25ms。真机上的耗时还需要实测。
+
+## 已知限制
+
+- 找边假设文档比背景亮。白纸放在白桌面上，或者深色文档，都会找不准，这时需要手动拖动四个角。
+- 文档和背景之间对比度太低时，会提示没找到文档边缘，四个角默认放在整张图的四角。
+- 还没有处理照片的 EXIF 方向信息，也还没有在 iOS 和 Android 真机上验证过。
+- 导出 PDF、多页扫描都还没做。
+- VisionKit OCR 需要基础库 2.27.0 以上，只能在真机上运行；对手写字的识别效果还没验证过。
+- TDesign 的图标字体从 `tdesign.gtimg.com` 加载，没有网络时图标不显示。
+
+## 上线前要准备的
+
+- **小程序备案**：2023 年 9 月以后，所有小程序都要先完成备案才能上架，个人主体也一样。不用服务器只能省掉域名备案，小程序本身的备案省不掉。
+- **用户隐私保护指引**：用到了 `chooseMedia`（相机、相册）和 `saveImageToPhotosAlbum`（写入相册），要在后台的「用户隐私保护指引」里声明这些用途。
+- **类目**：选「工具」类下的相关类目。不做分享、不做社区，更容易通过审核。
+- **云端 OCR**：如果 VisionKit 认不出手写字，再考虑云端 OCR。到时需要自己的服务器和备案过的域名，或者使用云开发，而且图片要上传。

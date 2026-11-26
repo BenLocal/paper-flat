@@ -1,0 +1,11 @@
+{
+  "name": "paper-flat-test",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "devtools": "node devtools.mjs"
+  },
+  "devDependencies": {
+    "miniprogram-automator": "^0.12.1"
+  }
+}
