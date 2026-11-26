@@ -4,6 +4,11 @@
 //! at that spot, which removes shadows and uneven lighting. The estimate is computed on a
 //! small copy of the image: block maximum (drops thin dark text), one more 3x3 max, then a
 //! box blur.
+//!
+//! "Enhance" estimates the paper per colour channel, so the paper's own colour is divided out
+//! too and it turns white. On strongly coloured paper the weak channels carry too little
+//! signal to recover ink colour from (green card has almost no red), so the page comes out
+//! in grey levels there; on white or slightly tinted paper ink keeps its colour.
 
 use crate::image::{box_blur, gray, gray_to_rgba, max3, sample};
 use alloc::{vec, vec::Vec};
@@ -14,6 +19,9 @@ pub const BLACK_WHITE: u8 = 3;
 
 /// Small side of the background estimate's working image, in pixels.
 const BACKGROUND_SIDE: usize = 256;
+
+/// Paper whose (max - min) / max over its mean RGB exceeds this is treated as coloured.
+const COLOURED_PAPER: f32 = 0.35;
 
 pub fn enhance(rgba: &[u8], w: usize, h: usize, mode: u8) -> Vec<u8> {
     match mode {
@@ -62,14 +70,46 @@ fn stretch(v: u32, lo: u32, hi: u32) -> u8 {
     (v.saturating_sub(lo) * 255 / (hi - lo)).min(255) as u8
 }
 
+fn channel(rgba: &[u8], c: usize) -> Vec<u8> {
+    rgba.as_chunks::<4>().0.iter().map(|p| p[c]).collect()
+}
+
+/// Whether the paper colour `bg` (one estimate per channel) is far from grey.
+fn coloured(bg: &[Vec<u8>; 3]) -> bool {
+    let mean = bg
+        .each_ref()
+        .map(|b| b.iter().map(|&v| v as u64).sum::<u64>() as f32 / b.len().max(1) as f32);
+    let (lo, hi) = (
+        mean.iter().copied().fold(f32::MAX, f32::min),
+        mean.iter().copied().fold(0.0, f32::max),
+    );
+    hi > 0.0 && (hi - lo) / hi > COLOURED_PAPER
+}
+
 fn document(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let bg = background(&gray(rgba), w, h);
+    let bg = [0, 1, 2].map(|c| background(&channel(rgba, c), w, h));
+    let px = rgba.as_chunks::<4>().0;
     let mut out = Vec::with_capacity(rgba.len());
-    for (p, &b) in rgba.as_chunks::<4>().0.iter().zip(&bg) {
-        for &c in &p[..3] {
-            out.push(stretch(normalize(c, b), 50, 235));
+    if coloured(&bg) {
+        // Grey levels of the page divided by the grey level of the paper. Ink on coloured
+        // paper is closer to the paper in grey level than on white, so the stretch is steeper.
+        for (i, p) in px.iter().enumerate() {
+            let luma =
+                |r: u8, g: u8, b: u8| ((77 * r as u32 + 150 * g as u32 + 29 * b as u32) >> 8) as u8;
+            let v = stretch(
+                normalize(luma(p[0], p[1], p[2]), luma(bg[0][i], bg[1][i], bg[2][i])),
+                110,
+                225,
+            );
+            out.extend_from_slice(&[v, v, v, 255]);
         }
-        out.push(255);
+    } else {
+        for (i, p) in px.iter().enumerate() {
+            for c in 0..3 {
+                out.push(stretch(normalize(p[c], bg[c][i]), 50, 235));
+            }
+            out.push(255);
+        }
     }
     out
 }

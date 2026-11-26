@@ -45,6 +45,38 @@ fn detects_page_corners() {
     }
 }
 
+/// Light desk with a saturated green page (darker than the desk) whose corners are `quad`,
+/// with dark "text" lines, like a sheet of coloured card on a pale wooden table.
+fn green_page_on_light_desk(w: usize, h: usize, quad: [(f32, f32); 4]) -> Vec<u8> {
+    let gray = synthetic(w, h, quad);
+    let mut img = vec![0u8; w * h * 4];
+    for (i, p) in gray.as_chunks::<4>().0.iter().enumerate() {
+        let px = match p[0] {
+            50 => [205, 195, 180, 255], // desk
+            60 => [25, 45, 30, 255],    // text
+            v => [40, v - 30, 70, 255], // page, with the same uneven lighting
+        };
+        img[i * 4..][..4].copy_from_slice(&px);
+    }
+    img
+}
+
+#[test]
+fn detects_page_darker_than_desk() {
+    let (w, h) = (400, 440);
+    let q = detect_quad(&green_page_on_light_desk(w, h, QUAD), w as u32, h as u32);
+    assert_eq!(q.len(), 8);
+    for (i, &(x, y)) in QUAD.iter().enumerate() {
+        let (dx, dy) = (q[2 * i] - x, q[2 * i + 1] - y);
+        assert!(
+            dx * dx + dy * dy < 25.0,
+            "corner {i}: got ({}, {}), want ({x}, {y})",
+            q[2 * i],
+            q[2 * i + 1]
+        );
+    }
+}
+
 #[test]
 fn no_page_in_flat_image() {
     let img = vec![128u8; 100 * 100 * 4];
@@ -113,6 +145,58 @@ fn enhance_whitens_paper_and_keeps_text() {
             "mode {mode}: text should stay dark"
         );
     }
+}
+
+#[test]
+fn enhance_turns_coloured_paper_white() {
+    let (w, h) = (200, 200);
+    let mut img = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let px = if y % 20 < 2 {
+                [25, 45, 30, 255] // text
+            } else {
+                [40, 200 - (x / 4) as u8, 70, 255] // green paper with a shadow
+            };
+            img[(y * w + x) * 4..][..4].copy_from_slice(&px);
+        }
+    }
+    let out = enhance(&img, w as u32, h as u32, enhance::DOCUMENT);
+    let px = |x: usize, y: usize| &out[(y * w + x) * 4..][..3];
+    for x in [10, 190] {
+        assert!(
+            px(x, 10).iter().all(|&c| c > 235),
+            "paper at {x}: {:?}",
+            px(x, 10)
+        );
+        assert!(
+            px(x, 0).iter().all(|&c| c < 70),
+            "text at {x}: {:?}",
+            px(x, 0)
+        );
+    }
+}
+
+#[test]
+fn enhance_keeps_colour_on_white_paper() {
+    let (w, h) = (200, 200);
+    let mut img = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let px = if y % 20 < 2 {
+                [200, 30, 30, 255]
+            } else {
+                [235, 230, 220, 255]
+            };
+            img[(y * w + x) * 4..][..4].copy_from_slice(&px);
+        }
+    }
+    let out = enhance(&img, w as u32, h as u32, enhance::DOCUMENT);
+    let red = &out[100 * 4..][..3]; // row 0, an ink line
+    assert!(
+        red[0] > 150 && red[1] < 60 && red[2] < 60,
+        "red ink: {red:?}"
+    );
 }
 
 #[test]
