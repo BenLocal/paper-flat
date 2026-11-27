@@ -1,5 +1,4 @@
 import init, { detect_quad, warp, enhance, resize } from '../../pkg/paper_flat.js'
-import { drawSample } from '../../utils/sample.js'
 import {
   canvasToFile,
   fitSize,
@@ -82,7 +81,6 @@ Page({
     quad: [],
     found: false,
     resultSize: '',
-    sampleCorners: [],
     ocr: 'idle', // idle | running | done | unsupported | error
     ocrText: '',
     ocrCount: 0,
@@ -94,7 +92,7 @@ Page({
   async onLoad() {
     try {
       await ensureWasm()
-      this.setData({ ready: true, status: '拍一张文档照片，或者先用示例图试试' })
+      this.setData({ ready: true, status: '拍一张文档照片，或者从相册选择' })
     } catch (e) {
       this.fail('wasm 加载失败', e)
     }
@@ -120,14 +118,6 @@ Page({
       fail: (e) => {
         if (!/cancel/.test(e.errMsg)) this.fail('选择图片失败', e)
       },
-    })
-  },
-
-  onSample() {
-    this.openImage(() => {
-      const sample = drawSample()
-      this.setData({ sampleCorners: sample.corners.map(Math.round) })
-      return sample
     })
   },
 
@@ -454,10 +444,9 @@ Page({
       hasBoxes: false,
       printed: false,
       textVisible: false,
-      status: '拍一张文档照片，或者先用示例图试试',
+      status: '拍一张文档照片，或者从相册选择',
       timings: '',
       quad: [],
-      sampleCorners: [],
     })
   },
 })

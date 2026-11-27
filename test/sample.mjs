@@ -1,29 +1,32 @@
 // Draws a test photo: a slightly rotated sheet of paper with text on a dark desk, with a
-// shadow across one side. Returns its pixels and the sheet's true corners, so the page can
-// be tried without a camera and the automated test can check edge detection.
-
-const WIDTH = 1200
-const HEIGHT = 1600
-const PAGE_W = 840
-const PAGE_H = 1180
-const ANGLE = -0.12
-
-const LINES = [
-  '纸平 · 本地文档扫描',
-  '',
-  '找边、拉平、增强都在 WebAssembly 里完成，',
-  '图片不离开手机，不需要服务器。',
-  '',
-  '1. 拍一张文档照片',
-  '2. 拖动四个角对齐边缘',
-  '3. 点「拉平」做透视矫正',
-  '4. 选择增强模式后保存到相册',
-  '',
-  'The quick brown fox jumps over the lazy dog.',
-  '0123456789 ABCDEFGHIJKLMN',
-]
+// shadow across one side. Returns its pixels and the sheet's true corners, so the test can
+// check edge detection.
+//
+// The test sends this function's source into the mini program (mp.evaluate), so it must not
+// use anything from outside its own body.
 
 export function drawSample() {
+  const WIDTH = 1200
+  const HEIGHT = 1600
+  const PAGE_W = 840
+  const PAGE_H = 1180
+  const ANGLE = -0.12
+
+  const LINES = [
+    '文档扫描 · 本地处理',
+    '',
+    '找边、拉平、增强都在 WebAssembly 里完成，',
+    '图片不离开手机，不需要服务器。',
+    '',
+    '1. 拍一张文档照片',
+    '2. 拖动四个角对齐边缘',
+    '3. 点「拉平」做透视矫正',
+    '4. 选择增强模式后保存到相册',
+    '',
+    'The quick brown fox jumps over the lazy dog.',
+    '0123456789 ABCDEFGHIJKLMN',
+  ]
+
   const canvas = wx.createOffscreenCanvas({ type: '2d', width: WIDTH, height: HEIGHT })
   const ctx = canvas.getContext('2d')
 

@@ -1,4 +1,4 @@
-# paper-flat（纸平）
+# paper-flat（文档扫描）
 
 本地文档扫描微信小程序：拍一张文档照片，自动找边、拉平（透视矫正）、增强、识别文字，然后保存到相册。识别出的文字可以复制，也可以在原位置换成印刷体。
 
@@ -28,7 +28,6 @@ cd crate && cargo test
 
 1. 执行 `./build.sh`，再在 `miniprogram/` 里执行 `npm install`。界面用的是 [TDesign](https://tdesign.tencent.com/miniprogram/overview)，`postinstall` 会把它复制到 `miniprogram_npm/`，不用再在开发者工具里点「构建 npm」
 2. 用微信开发者工具导入 `miniprogram/`。`project.config.json` 里的 AppID 是 `touristappid`，现在的开发者工具已经不认这个 ID 了，导入时请选择自己的 AppID 或测试号
-3. 首页点「使用示例图」，可以在没有摄像头的情况下走完整流程
 
 `project.config.json` 打开了「过滤无依赖文件」，`app.json` 打开了组件按需注入（`lazyCodeLoading`）。TDesign 完整有 5MB 多，这样上传时只带用到的组件，主包才能控制在 2MB 以内。`.wasm` 也会被当成无依赖文件，所以用 `packOptions.include` 把 `pkg/` 加了回来。
 
@@ -51,7 +50,7 @@ npm run devtools
 }
 ```
 
-测试会加载示例图，检查找到的四个角和示例图的真实四个角接近、页面直接进入结果页，然后切换四种模式，用固定的文字行检查印刷体重绘，最后导出 JPEG。VisionKit 在开发者工具里不可用，文字识别本身要在真机上验证。
+测试会在小程序里画一张示例图（`test/sample.mjs`）并打开它，检查找到的四个角和示例图的真实四个角接近、页面直接进入结果页，然后切换四种模式，用固定的文字行检查印刷体重绘，最后导出 JPEG。VisionKit 在开发者工具里不可用，文字识别本身要在真机上验证。
 
 ## 处理流程
 

@@ -1,4 +1,4 @@
-// Runs the scanner on the built-in sample photo in WeChat DevTools through
+// Runs the scanner on a drawn test photo (sample.mjs) in WeChat DevTools through
 // miniprogram-automator: find the page (which flattens it straight away), switch filters,
 // redraw fixed text lines in print, export. VisionKit OCR does not run in DevTools, so the
 // recognition itself is checked on a phone.
@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import automator from 'miniprogram-automator'
+import { drawSample } from './sample.mjs'
 
 const cliPath = process.env.WECHAT_DEVTOOLS_CLI || '/Applications/wechatwebdevtools.app/Contents/MacOS/cli'
 const projectPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../miniprogram')
@@ -47,15 +48,23 @@ try {
   await waitForData(page, (d) => d.ready || /失败/.test(d.status))
   assert.equal((await page.data()).ready, true, (await page.data()).status)
 
-  await call(mp, 'onSample')
+  // Draw the photo inside the mini program and open it as if it had been picked.
+  const truth = (
+    await mp.evaluate(`function () {
+      const sample = (${drawSample})()
+      const pages = getCurrentPages()
+      pages[pages.length - 1].openImage(() => sample)
+      return sample.corners
+    }`)
+  ).map(Math.round)
   // A found edge skips the editor and goes straight to the result.
   const result = await waitForData(page, (d) => d.stage === 'result' && !d.busy && d.timings.includes('拉平'))
   console.log('detect:', { found: result.found })
   console.log('  found:', result.quad)
-  console.log('  truth:', result.sampleCorners)
+  console.log('  truth:', truth)
   assert.equal(result.found, true, result.status)
   result.quad.forEach((v, i) => {
-    assert.ok(Math.abs(v - result.sampleCorners[i]) <= CORNER_TOLERANCE, `corner value ${i}: ${v} vs ${result.sampleCorners[i]}`)
+    assert.ok(Math.abs(v - truth[i]) <= CORNER_TOLERANCE, `corner value ${i}: ${v} vs ${truth[i]}`)
   })
   console.log('flatten:', { size: result.resultSize, timings: result.timings })
   const [w, h] = result.resultSize.split('×').map(Number)
@@ -73,7 +82,7 @@ try {
 
   // Lines as VisionKit would report them, then the printed redraw over them.
   await call(mp, 'applyOcr', [
-    { text: '纸平 · 本地文档扫描', box: [[60, 60], [500, 60], [500, 130], [60, 130]] },
+    { text: '文档扫描 · 本地处理', box: [[60, 60], [500, 60], [500, 130], [60, 130]] },
     { text: 'The quick brown fox', box: [[60, 600], [600, 600], [600, 650], [60, 650]] },
   ])
   const printed = await waitForData(page, (d) => d.ocr === 'done' && d.hasBoxes)

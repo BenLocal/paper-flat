@@ -9,12 +9,11 @@
       <view class="hero-icon">
         <t-icon name="scan" size="96rpx" color="#0052d9" />
       </view>
-      <view class="hero-title">纸平</view>
+      <view class="hero-title">文档扫描</view>
       <view class="hero-sub">拍下文档，自动找边、拉平、增强</view>
     </view>
     <view class="buttons">
       <t-button theme="primary" size="large" icon="camera" block disabled="{{!ready || busy}}" bind:tap="onChoose">拍照 / 从相册选择</t-button>
-      <t-button theme="primary" variant="outline" size="large" icon="image" block disabled="{{!ready || busy}}" bind:tap="onSample">使用示例图</t-button>
     </view>
     <view class="privacy">
       <t-icon name="lock-on" size="28rpx" />
