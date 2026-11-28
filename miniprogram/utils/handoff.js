@@ -3,14 +3,17 @@
 
 let next = null
 
-/** Leaves `load` (a function resolving to { data, width, height }) for the next scan page. */
-export function give(load) {
-  next = load
+/**
+ * Leaves `load` (a function resolving to { data, width, height }) for the next scan page, with
+ * the photo's file `path`, if any, to show while it is read.
+ */
+export function give(load, path) {
+  next = { load, path }
 }
 
-/** Takes the loader left by `give`, or null; each loader is taken once. */
+/** Takes what `give` left, { load, path }, or null; each is taken once. */
 export function take() {
-  const load = next
+  const taken = next
   next = null
-  return load
+  return taken
 }

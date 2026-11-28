@@ -10,7 +10,7 @@ import {
   queryCanvas,
   windowInfo,
 } from '../../utils/image.js'
-import { drawPrinted, ocrSupported, recognize } from '../../utils/ocr.js'
+import { drawPrinted, ocrSupported, recognize, stopOcr } from '../../utils/ocr.js'
 import Toast, { hideToast } from 'tdesign-miniprogram/toast/index'
 
 // Longest side of the copy used to find the page.
@@ -42,6 +42,7 @@ const state = {
   drag: -1,
   frame: false,
   ms: {},
+  step: '', // what is being worked on, named by a loading toast that stays up too long
 }
 
 /** Forgets the previous page's buffers; a late recognition for it is then dropped. */
@@ -58,6 +59,7 @@ function resetState() {
     drag: -1,
     frame: false,
     ms: {},
+    step: '',
   })
   state.ocrRun++
 }
@@ -109,9 +111,10 @@ function viewSize(width, height) {
 
 Page({
   data: {
-    stage: '', // edit | result, empty while the photo is read
-    busy: false,
-    status: '',
+    stage: '', // edit | result; empty while the photo is read, with a placeholder showing
+    photo: '', // file of the picked photo, shown in the placeholder
+    busy: true, // from the start: the photo is read as soon as the page loads
+    status: '正在读取图片…',
     viewW: 0,
     viewH: 0,
     resultW: 0,
@@ -134,31 +137,37 @@ Page({
   // back gesture, 「重选」 and 「扫描下一张」 all return there.
   onLoad() {
     resetState()
-    const load = take()
-    if (!load) {
+    const picked = take()
+    if (!picked) {
       wx.navigateBack({ fail: () => wx.reLaunch({ url: '/pages/index/index' }) })
       return
     }
-    this.openImage(load)
+    // The placeholder shows the photo straight away, so the page is never blank while it is
+    // read and flattened (seconds on an iPhone).
+    if (picked.path) this.setData({ photo: picked.path })
+    this.openImage(picked.load)
   },
 
   onUnload() {
     // Drop a recognition still running for this page, and the pixel buffers.
+    clearTimeout(this.watchdog)
     resetState()
+    stopOcr()
   },
 
   /**
    * Shows a message in a toast, floating over the page so it never pushes the controls off
    * screen: 'loading' stays up until the next message or `quiet`, the rest fade out.
    */
-  toast(message, theme = 'info') {
-    const duration = theme === 'loading' ? 0 : theme === 'error' ? 3500 : 2500
+  toast(message, theme = 'info', duration = theme === 'loading' ? 0 : theme === 'error' ? 3500 : 2500) {
+    clearTimeout(this.watchdog)
+    if (theme === 'loading') this.watch()
     Toast({
       context: this,
       selector: '#t-toast',
       message,
       duration,
-      theme: theme === 'info' ? undefined : theme,
+      theme: theme === 'info' ? '' : theme,
       // Icon beside the text, so a long message gets the width and fits in three lines.
       direction: theme === 'loading' ? 'column' : 'row',
       // Placed at the bottom of the screen by the .toast class in scan.wxss.
@@ -172,8 +181,36 @@ Page({
     this.toast(status, theme)
   },
 
+  /** Shows `status` while work runs: in the placeholder while it is up, else in a loading toast. */
+  working(status) {
+    if (this.data.stage) {
+      this.say(status, 'loading')
+      return
+    }
+    clearTimeout(this.watchdog)
+    this.setData({ status })
+    this.watch()
+  },
+
+  // A step that never finishes shows no error; say which one it is, so a report from a phone
+  // tells where it hangs.
+  watch() {
+    this.watchdog = setTimeout(() => {
+      const s = Math.round((Date.now() - state.stepAt) / 1000)
+      this.toast(`卡在「${state.step}」${s} 秒，没有报错`, 'warning', 0)
+    }, 8000)
+  },
+
+  /** Notes the step being worked on, for the hang message in watch(). */
+  step(name) {
+    state.step = name
+    state.stepAt = Date.now()
+    console.log('step', name)
+  },
+
   /** Sets the status without showing it, and takes down a loading toast. */
   quiet(status) {
+    clearTimeout(this.watchdog)
     this.setData({ status })
     hideToast({ context: this, selector: '#t-toast' })
   },
@@ -192,9 +229,12 @@ Page({
   async openImage(load) {
     try {
       this.setData({ busy: true })
-      this.say('正在读取图片…', 'loading')
+      this.working('正在读取图片…')
+      this.step('加载 wasm')
       await ensureWasm()
+      this.step('读取图片')
       const src = await load()
+      this.step('找边')
       state.src = src
       state.ms = {}
 
@@ -340,7 +380,8 @@ Page({
   async flatten() {
     try {
       this.setData({ busy: true })
-      this.say('正在拉平…', 'loading')
+      this.working('正在拉平…')
+      this.step('拉平')
       const { src, quad, bends } = state
       const [tl, tr, br, bl] = corners(quad)
       // Output keeps the page's proportions: the longer of each pair of opposite edges.
@@ -364,6 +405,7 @@ Page({
       if (data.length === 0) throw new Error('四个角不能构成四边形，请重新调整')
       state.flat = { data, ...size }
       state.lines = []
+      this.step('显示结果页')
       await this.setDataAsync({
         stage: 'result',
         resultSize: `${size.width}×${size.height}`,
@@ -432,8 +474,10 @@ Page({
   async renderResult() {
     const { flat } = state
     const mode = MODES.find((m) => m.key === this.data.mode)
+    this.step('增强')
     const px = timed('enhance', () => enhance(flat.data, flat.width, flat.height, mode.code))
     const { scale, viewW, viewH } = viewSize(flat.width, flat.height)
+    this.step('准备画布')
     await this.setDataAsync({ resultW: viewW, resultH: viewH })
     // Full-resolution pixels on the canvas, scaled down by CSS, so saving keeps every pixel.
     const canvas = await queryCanvas(this, 'result')
@@ -441,6 +485,7 @@ Page({
     canvas.height = flat.height
     state.result = canvas
     state.px = px
+    this.step('画结果')
     this.drawResult()
     const { detect, warp: w, enhance: en } = state.ms
     this.setData({

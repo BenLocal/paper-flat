@@ -14,6 +14,9 @@ const OCR_TIMEOUT = 30000
 const IN_FLIGHT_LIMIT = 60000
 
 let session = null
+// The WebGL context handed to VisionKit, made once: a session per photo (see stopOcr) must not
+// leave a new context behind each time, the phone runs out of them.
+let gl
 // The request VisionKit is working on: { started, resolve, reject, timer, timedOut, onLate,
 // done (resolves once the answer arrives or the in-flight limit passes) }.
 let current = null
@@ -24,35 +27,80 @@ export function ocrSupported() {
 
 function startSession() {
   if (session) return session
-  session = new Promise((resolve, reject) => {
+  const mine = new Promise((resolve, reject) => {
     // The demo hands VisionKit a WebGL context; give it an offscreen one.
-    let gl
-    try {
-      gl = wx.createOffscreenCanvas({ type: 'webgl', width: 1, height: 1 }).getContext('webgl')
-    } catch (e) {
-      gl = undefined
+    if (gl === undefined) {
+      try {
+        gl = wx.createOffscreenCanvas({ type: 'webgl', width: 1, height: 1 }).getContext('webgl')
+      } catch (e) {
+        gl = null
+      }
     }
-    const s = wx.createVKSession({ track: { OCR: { mode: 2 } }, version: 'v1', gl })
-    s.on('updateAnchors', (anchors) => {
+    const s = wx.createVKSession({ track: { OCR: { mode: 2 } }, version: 'v1', gl: gl || undefined })
+    const answer = (anchors, event) => {
+      // An answer from a session stopped by stopOcr belongs to no request of the new one.
+      if (session !== mine) return
       const req = current
       if (!req) {
-        console.log('VisionKit answer with no request', (anchors || []).length)
+        console.log(`VisionKit ${event} with no request`, anchors.length)
         return
       }
       current = null
       clearTimeout(req.timer)
       req.finish()
       const ms = Date.now() - req.started
-      console.log('VisionKit answer', `${ms}ms`, (anchors || []).length, req.timedOut ? '(late)' : '')
-      if (!req.timedOut) req.resolve({ anchors: anchors || [], ms })
-      else if (req.onLate) req.onLate({ anchors: anchors || [], ms })
+      console.log(`VisionKit ${event}`, `${ms}ms`, anchors.length, req.timedOut ? '(late)' : '')
+      if (!req.timedOut) req.resolve({ anchors, ms })
+      else if (req.onLate) req.onLate({ anchors, ms })
+    }
+    // Which event carries the result is not documented for mode 2; the demo listens to
+    // updateAnchors. addAnchors is taken as a result as well, in case new text comes that way.
+    s.on('addAnchors', (anchors) => answer(anchors || [], 'addAnchors'))
+    s.on('updateAnchors', (anchors) => answer(anchors || [], 'updateAnchors'))
+    // Not an answer: it may come as VisionKit drops the previous text, seconds before the new
+    // text (iPhone); taking it as "no text" lost those answers. Logged to see when it comes.
+    s.on('removeAnchors', () => {
+      const req = session === mine && current
+      console.log('VisionKit removeAnchors', req ? `${Date.now() - req.started}ms` : '(no request)')
     })
     s.start((errno) => (errno ? reject(new Error(`VisionKit 启动失败 (${errno})`)) : resolve(s)))
   })
-  session.catch(() => {
-    session = null
+  session = mine
+  mine.catch(() => {
+    if (session === mine) session = null
   })
-  return session
+  return mine
+}
+
+/**
+ * Ends the VisionKit session and drops the request in flight, so the next recognize starts
+ * afresh: nothing of one photo (a request VisionKit never answered, its WebGL canvas) is left
+ * for the next. Call when the page showing the photo goes away.
+ */
+export function stopOcr() {
+  const req = current
+  current = null
+  if (req) {
+    clearTimeout(req.timer)
+    req.onLate = null
+    if (!req.timedOut) req.resolve({ anchors: [], ms: 0, replaced: true })
+    req.timedOut = true
+    req.finish()
+  }
+  const old = session
+  session = null
+  if (!old) return
+  old.then(
+    (s) => {
+      try {
+        s.stop()
+        s.destroy()
+      } catch (e) {
+        console.warn('VisionKit destroy', e)
+      }
+    },
+    () => {},
+  )
 }
 
 /**

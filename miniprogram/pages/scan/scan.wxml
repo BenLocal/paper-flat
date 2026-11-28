@@ -1,4 +1,12 @@
 <view class="page">
+  <view wx:if="{{!stage}}" class="placeholder">
+    <image wx:if="{{photo}}" class="placeholder-photo" src="{{photo}}" mode="aspectFit" />
+    <view class="placeholder-mask">
+      <t-loading wx:if="{{busy}}" theme="circular" size="56rpx" color="#fff" />
+      <text>{{status}}</text>
+    </view>
+  </view>
+
   <block wx:if="{{stage === 'edit'}}">
     <canvas
       type="2d"

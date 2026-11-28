@@ -33,16 +33,19 @@ Page({
       mediaType: ['image'],
       sourceType: ['camera', 'album'],
       sizeType: ['compressed'],
-      success: (r) => this.open(() => loadPixels(r.tempFiles[0].tempFilePath, MAX_SIDE)),
+      success: (r) => {
+        const path = r.tempFiles[0].tempFilePath
+        this.open(() => loadPixels(path, MAX_SIDE), path)
+      },
       fail: (e) => {
         if (!/cancel/.test(e.errMsg)) this.fail('选择图片失败', e)
       },
     })
   },
 
-  /** Opens the scan page on the image `load` resolves to; back returns here. */
-  open(load) {
-    give(load)
+  /** Opens the scan page on the image `load` resolves to (from file `path`); back returns here. */
+  open(load, path) {
+    give(load, path)
     wx.navigateTo({ url: '/pages/scan/scan', fail: (e) => this.fail('打开页面失败', e) })
   },
 })

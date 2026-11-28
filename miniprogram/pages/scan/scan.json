@@ -6,7 +6,8 @@
     "t-tag": "tdesign-miniprogram/tag/tag",
     "t-switch": "tdesign-miniprogram/switch/switch",
     "t-popup": "tdesign-miniprogram/popup/popup",
-    "t-toast": "tdesign-miniprogram/toast/toast"
+    "t-toast": "tdesign-miniprogram/toast/toast",
+    "t-loading": "tdesign-miniprogram/loading/loading"
   },
   "navigationBarTitleText": "扫描结果"
 }
