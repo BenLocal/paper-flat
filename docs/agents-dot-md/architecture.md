@@ -29,7 +29,7 @@
 
 ## 三、关键链路：拍照到结果
 
-1. `index.js` 读图到 RGBA（长边 ≤2000），缩到 480 调 `detect_page` → 16 个数（4 角 + 4 边弯曲）。
+1. `index.js` 读图到 RGBA（长边 ≤1600），缩到 360 调 `detect_page` → 16 个数（4 角 + 4 边弯曲）。
 2. 找到就 `warp`（透视 + Coons 弯曲校正）→ `straighten`（按文字行去波浪）。没找到进入拖角编辑。
 3. `enhance` 按模式出图，画到 canvas；后台跑 VisionKit OCR，可把文字重绘成印刷体。
 

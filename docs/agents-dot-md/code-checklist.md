@@ -28,7 +28,7 @@ wasm 体积直接计入小程序包（主包上限 2MB）。新增 Rust 依赖�
 
 ## 5. 注意 opencv-no-c 里慢的函数
 
-opencv-no-c 部分函数是逐像素参考实现，比手写慢约十倍：`warp_perspective`、`INTER_AREA` 的 `resize`、`cvt_color` 转 Lab / YCrCb、大核 `dilate`。在全尺寸图上调用前先在 bench 里量；已有替代做法：自写采样循环、`Interpolation::Linear`、手算色差通道、在缩小图上 `dilate`。
+opencv-no-c 部分函数是逐像素参考实现，比手写慢约十倍：`warp_perspective`、`INTER_AREA` 的 `resize`、`cvt_color` 转 Lab / YCrCb、大核 `dilate`、5×5 的 `morphologyEx` 和 `GaussianBlur`。在全尺寸图上调用前先在 bench 里量；已有替代做法：自写采样循环、`Interpolation::Linear`、手算色差通道、在缩小图上 `dilate`、`image.rs` 的 `close5` / `gaussian5`（`tests.rs` 的 `hand_written_filters_match_opencv` 保证和 OpenCV 逐位一致）。
 
 ---
 
