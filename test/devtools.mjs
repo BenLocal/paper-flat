@@ -1,6 +1,7 @@
 // Runs the scanner on a drawn test photo (sample.mjs) in WeChat DevTools through
-// miniprogram-automator: find the page (which flattens it straight away), switch filters,
-// redraw fixed text lines in print, export. VisionKit OCR does not run in DevTools, so the
+// miniprogram-automator: open it from the home page, find the page on the scan page (which
+// flattens it straight away), switch filters, redraw fixed text lines in print, export, and
+// go back to the home page. VisionKit OCR does not run in DevTools, so the
 // recognition itself is checked on a phone.
 //
 // Usage: WECHAT_DEVTOOLS_CLI=/path/to/cli node devtools.mjs
@@ -43,20 +44,27 @@ function call(mp, method, ...args) {
 
 const mp = await automator.launch({ cliPath, projectPath, timeout: 120000, trustProject: true })
 try {
-  const page = await mp.reLaunch('/pages/index/index')
+  const home = await mp.reLaunch('/pages/index/index')
   mp.on('exception', (e) => console.error('[mini program exception]', e.message))
-  await waitForData(page, (d) => d.ready || /失败/.test(d.status))
-  assert.equal((await page.data()).ready, true, (await page.data()).status)
+  await waitForData(home, (d) => d.ready || /失败/.test(d.status))
+  assert.equal((await home.data()).ready, true, (await home.data()).status)
 
   // Draw the photo inside the mini program and open it as if it had been picked.
   const truth = (
     await mp.evaluate(`function () {
       const sample = (${drawSample})()
       const pages = getCurrentPages()
-      pages[pages.length - 1].openImage(() => sample)
+      pages[pages.length - 1].open(() => sample)
       return sample.corners
     }`)
   ).map(Math.round)
+  // The home page opens the scan page on the image.
+  let page = await mp.currentPage()
+  for (let i = 0; i < 20 && page.path !== 'pages/scan/scan'; i++) {
+    await home.waitFor(300)
+    page = await mp.currentPage()
+  }
+  assert.equal(page.path, 'pages/scan/scan')
   // A found edge skips the editor and goes straight to the result.
   const result = await waitForData(page, (d) => d.stage === 'result' && !d.busy && d.timings.includes('拉平'))
   console.log('detect:', { found: result.found })
@@ -93,6 +101,13 @@ try {
   const file = await call(mp, 'exportFile')
   console.log('exported:', file)
   assert.match(String(file), /\.jpe?g$/)
+
+  // 「扫描下一张」 goes back to the home page, like the back button and gesture.
+  await call(mp, 'onRestart')
+  await home.waitFor(800)
+  const back = await mp.currentPage()
+  console.log('back to:', back.path)
+  assert.equal(back.path, 'pages/index/index')
 
   console.log('OK')
 } finally {

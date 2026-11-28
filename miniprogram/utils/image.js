@@ -5,6 +5,10 @@ export function windowInfo() {
 }
 
 /** Size scaled down (never up) so that the longer side is at most `max`. */
+// Longest side of the working image. Bigger costs memory and time on the phone (iPhone runs
+// the wasm 10-20x slower than DevTools).
+export const MAX_SIDE = 1600
+
 export function fitSize(width, height, max) {
   const scale = Math.min(1, max / Math.max(width, height))
   return {

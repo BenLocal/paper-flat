@@ -6,33 +6,8 @@ page {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 24rpx 32rpx;
-  gap: 24rpx;
-}
-
-.status {
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  padding: 20rpx 24rpx;
-  background: #fff;
-  border-radius: 16rpx;
-  font-size: 28rpx;
-  color: rgba(0, 0, 0, 0.9);
-}
-
-.status-text {
-  flex: 1;
-}
-
-.empty {
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   gap: 48rpx;
-  margin-top: 80rpx;
+  padding: 104rpx 32rpx 24rpx;
 }
 
 .hero {
@@ -79,69 +54,13 @@ page {
   color: rgba(0, 0, 0, 0.4);
 }
 
-.canvas {
-  background: #222;
-  border-radius: 16rpx;
-  box-shadow: 0 8rpx 24rpx rgba(0, 0, 0, 0.12);
-}
-
-.canvas-result {
-  background: #fff;
-}
-
-.meta {
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  font-size: 24rpx;
-  color: rgba(0, 0, 0, 0.4);
-}
-
-.actions {
-  align-self: stretch;
-  display: flex;
-  justify-content: center;
-  gap: 20rpx;
-}
-
-.modes {
-  align-self: stretch;
-}
-
-.spacer {
-  flex: 1;
-}
-
-.timings {
-  align-self: stretch;
-  font-size: 22rpx;
-  color: rgba(0, 0, 0, 0.4);
-  margin-top: -12rpx;
-}
-
-.sheet {
-  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
-  background: #fff;
-  border-radius: 24rpx 24rpx 0 0;
-}
-
-.sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 24rpx;
-}
-
-.sheet-title {
-  font-size: 32rpx;
-  font-weight: 600;
-}
-
-.sheet-body {
-  max-height: 60vh;
-  font-size: 30rpx;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  color: rgba(0, 0, 0, 0.9);
+/* Toasts: wider than TDesign's 370rpx so long messages fit (left: 50% caps a fitted width
+   at half the screen, hence max-content), and at the very bottom so they cover neither the
+   picture nor the buttons. !important beats the toast's inline top. */
+.toast {
+  width: max-content !important;
+  max-width: 640rpx !important;
+  top: auto !important;
+  bottom: calc(env(safe-area-inset-bottom) + 32rpx) !important;
+  transform: translateX(-50%) !important;
 }

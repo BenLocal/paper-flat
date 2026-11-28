@@ -1,0 +1,69 @@
+<view class="page">
+  <block wx:if="{{stage === 'edit'}}">
+    <canvas
+      type="2d"
+      id="view"
+      class="canvas"
+      style="width: {{viewW}}px; height: {{viewH}}px"
+      bindtouchstart="onTouchStart"
+      catchtouchmove="onTouchMove"
+      bindtouchend="onTouchEnd"
+      bindtouchcancel="onTouchEnd"
+    ></canvas>
+    <view class="meta" wx:if="{{timings}}">
+      <t-tag size="small" variant="light" theme="{{found ? 'success' : 'warning'}}">{{found ? '已找到边缘' : '未找到边缘'}}</t-tag>
+      <text>{{timings}}</text>
+    </view>
+    <view class="actions">
+      <t-button size="medium" variant="text" icon="refresh" bind:tap="onRestart">重选</t-button>
+      <t-button size="medium" variant="outline" icon="fullscreen-1" bind:tap="onResetQuad">全图</t-button>
+      <t-button size="medium" theme="primary" icon="check-circle" loading="{{busy}}" disabled="{{busy}}" bind:tap="onFlatten">拉平</t-button>
+    </view>
+  </block>
+
+  <block wx:if="{{stage === 'result'}}">
+    <canvas
+      type="2d"
+      id="result"
+      class="canvas canvas-result"
+      style="width: {{resultW}}px; height: {{resultH}}px"
+      bindtap="onPreview"
+    ></canvas>
+    <t-segmented class="modes" block options="{{modeOptions}}" value="{{mode}}" disabled="{{busy}}" bind:change="onModeChange" />
+    <view class="meta">
+      <t-tag size="small" variant="light">{{resultSize}}</t-tag>
+      <t-tag wx:if="{{ocr === 'running'}}" size="small" variant="light" theme="primary">识别文字中…</t-tag>
+      <t-tag wx:elif="{{ocr === 'done'}}" size="small" variant="light" theme="success">识别 {{ocrCount}} 行</t-tag>
+      <t-tag wx:elif="{{ocr === 'unsupported'}}" size="small" variant="light" theme="warning">当前环境不支持识别</t-tag>
+      <t-tag wx:elif="{{ocr === 'timeout'}}" size="small" variant="light" theme="warning">识别超时，没有返回结果</t-tag>
+      <t-tag wx:elif="{{ocr === 'error'}}" size="small" variant="light" theme="danger">识别失败</t-tag>
+      <view class="spacer"></view>
+      <block wx:if="{{hasBoxes}}">
+        <text>印刷体</text>
+        <t-switch size="small" value="{{printed}}" bind:change="onPrintedChange" />
+      </block>
+    </view>
+    <view class="timings">{{timings}}</view>
+    <view class="actions">
+      <t-button size="medium" variant="outline" icon="edit-1" bind:tap="onBackToEdit">调整</t-button>
+      <t-button size="medium" variant="outline" icon="textformat-bold" disabled="{{!ocrCount}}" bind:tap="onShowText">文字</t-button>
+      <t-button size="medium" theme="primary" icon="download" disabled="{{busy}}" bind:tap="onSave">保存到相册</t-button>
+    </view>
+    <t-button size="small" variant="text" theme="primary" icon="add" bind:tap="onRestart">扫描下一张</t-button>
+  </block>
+
+  <!-- Status and recognition messages float over the page, see toast() in scan.js. -->
+  <t-toast id="t-toast" t-class="toast" />
+
+  <t-popup visible="{{textVisible}}" placement="bottom" bind:visible-change="onTextVisible">
+    <view class="sheet">
+      <view class="sheet-head">
+        <text class="sheet-title">识别结果</text>
+        <t-button size="small" theme="primary" variant="light" icon="file-copy" bind:tap="onCopyText">复制全部</t-button>
+      </view>
+      <scroll-view scroll-y class="sheet-body">
+        <text user-select>{{ocrText}}</text>
+      </scroll-view>
+    </view>
+  </t-popup>
+</view>

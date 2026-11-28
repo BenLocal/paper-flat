@@ -46,6 +46,6 @@ cd test && npm install && npm run devtools
 1. `crate/src/<step>.rs` — 实现，返回 `cv_core::Result`。
 2. `crate/src/lib.rs` — `mod` 声明 + `#[wasm_bindgen]` 导出，校验输入。
 3. `crate/src/tests.rs` — 合成图测试行为。
-4. `miniprogram/pages/index/index.js` — 导入并调用，用 `timed()` 计时。
+4. `miniprogram/pages/scan/scan.js` — 导入并调用，用 `timed()` 计时。
 5. `README.md` —《处理流程》表格加一行。
 6. 验证：`cargo test`、`./build.sh`、`npm run devtools`。

@@ -18,7 +18,7 @@ iOS 的 `WXWebAssembly` 只认 MVP。只用 `./build.sh` 构建（`-C target-cpu
 
 ## 3. wasm 导出函数与小程序调用要一起改
 
-`crate/src/lib.rs` 里 `#[wasm_bindgen]` 函数的参数、返回格式（如 `detect_page` 返回 16 个数、空数组表示失败）是 `miniprogram/pages/index/index.js` 依赖的契约。改了一边必须同步改另一边，并跑 e2e。
+`crate/src/lib.rs` 里 `#[wasm_bindgen]` 函数的参数、返回格式（如 `detect_page` 返回 16 个数、空数组表示失败）是 `miniprogram/pages/scan/scan.js` 依赖的契约。改了一边必须同步改另一边，并跑 e2e。
 
 - 强制：`cd test && npm run devtools`
 

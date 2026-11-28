@@ -31,7 +31,7 @@
 
 ## S6. 保持既有代码风格
 
-小程序 JS 用单引号、不写分号（见 `miniprogram/pages/index/index.js`）。仓库没有 prettier 配置，不要用默认 prettier 整文件格式化。
+小程序 JS 用单引号、不写分号（见 `miniprogram/pages/scan/scan.js`）。仓库没有 prettier 配置，不要用默认 prettier 整文件格式化。
 
 ## S7. 模块顶层不做副作用 I/O
 
