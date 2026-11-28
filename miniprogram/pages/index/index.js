@@ -17,9 +17,6 @@ const DETECT_SIDE = 360
 // Longest side of the copy used for text recognition: VisionKit gives no answer at all for a
 // full-size page (about 2000 px).
 const OCR_SIDE = 1280
-// When the whole page times out, it is recognised in bands this tall (as a fraction of the
-// width, close to a camera frame), each overlapping the next by a quarter.
-const OCR_BAND = 0.75
 // How close (CSS px) a touch must be to a corner to grab it.
 const HANDLE_HIT = 40
 
@@ -115,6 +112,7 @@ Page({
     found: false,
     resultSize: '',
     ocr: 'idle', // idle | running | done | timeout | unsupported | error
+    ocrInfo: '', // size and time of the last recognition, shown under the timings
     ocrText: '',
     ocrCount: 0,
     hasBoxes: false, // some line came with a position, so it can be redrawn in print
@@ -331,6 +329,7 @@ Page({
         stage: 'result',
         resultSize: `${size.width}×${size.height}`,
         ocr: 'idle',
+        ocrInfo: '',
         ocrText: '',
         ocrCount: 0,
         hasBoxes: false,
@@ -352,88 +351,32 @@ Page({
       this.setData({ ocr: 'unsupported' })
       return
     }
+    const { px, flat } = state
+    const size = fitSize(flat.width, flat.height, OCR_SIDE)
+    const scale = flat.width / size.width
+    const img = scale > 1 ? resize(px, flat.width, flat.height, size.width, size.height) : px
+    const dims = `${size.width}×${size.height}`
+    // Lines back in the page's own pixels.
+    const apply = ({ lines, ms }, late) => {
+      if (run !== state.ocrRun) return
+      state.ms.ocr = ms
+      const scaled = lines.map((l) => ({ ...l, box: l.box && l.box.map(([x, y]) => [x * scale, y * scale]) }))
+      this.applyOcr(scaled)
+      this.setData({ ocrInfo: `识别 ${dims}，${(ms / 1000).toFixed(1)} 秒${late ? '（超时后才返回）' : ''}` })
+    }
     try {
-      this.setData({ ocr: 'running' })
-      const lines = await this.recognizePage(run)
-      if (!lines) return
-      this.applyOcr(lines)
+      this.setData({ ocr: 'running', ocrInfo: `识别 ${dims}…` })
+      const result = await recognize(img, size.width, size.height, (r) => apply(r, true))
+      if (result.replaced) return
+      apply(result, false)
     } catch (e) {
       if (run !== state.ocrRun) return
       console.error('OCR', e)
-      this.setData({ ocr: e && e.timeout ? 'timeout' : 'error' })
+      this.setData({
+        ocr: e && e.timeout ? 'timeout' : 'error',
+        ocrInfo: `识别 ${dims}：${(e && e.message) || e}${e && e.timeout ? '，晚到的结果仍会显示' : ''}`,
+      })
     }
-  },
-
-  /** Takes recognised lines `{ text, box }`; the automated test calls this with fixed lines. */
-  /**
-   * Recognises the current page: a copy at most OCR_SIDE pixels long, or band by band if that
-   * times out. Lines are in the page's own pixels. Resolves null once a newer page took over.
-   */
-  async recognizePage(run) {
-    const { px, flat } = state
-    const size = fitSize(flat.width, flat.height, OCR_SIDE)
-    const { width: w, height: h } = size
-    const scale = flat.width / w
-    const img = scale > 1 ? resize(px, flat.width, flat.height, w, h) : px
-    const attempt = async (data, height, label) => {
-      const t0 = Date.now()
-      try {
-        const lines = await recognize(data, w, height)
-        console.log('OCR', label, `${w}x${height}`, `${Date.now() - t0}ms`, `${lines.length} lines`)
-        return lines
-      } catch (e) {
-        console.log('OCR', label, `${w}x${height}`, `${Date.now() - t0}ms`, e.message)
-        throw e
-      }
-    }
-    const toPage = (lines, dy) =>
-      lines.map((l) => ({
-        ...l,
-        box: l.box && l.box.map(([x, y]) => [x * scale, (y + dy) * scale]),
-      }))
-
-    const t0 = Date.now()
-    try {
-      const lines = await attempt(img, h, 'page')
-      if (run !== state.ocrRun) return null
-      state.ms.ocr = Date.now() - t0
-      return toPage(lines, 0)
-    } catch (e) {
-      if (!e.timeout || run !== state.ocrRun) throw e
-    }
-
-    // Rows are contiguous in RGBA, so a band is a slice. Each band keeps the lines whose
-    // centre falls in its share of the overlaps, so no line is counted twice.
-    const band = Math.min(h, Math.round(w * OCR_BAND))
-    const overlap = Math.round(band / 4)
-    const lines = []
-    let answered = false
-    for (let top = 0; ; top += band - overlap) {
-      const bottom = Math.min(h, top + band)
-      let got = []
-      try {
-        got = await attempt(img.subarray(top * w * 4, bottom * w * 4), bottom - top, `band ${top}`)
-        answered = true
-      } catch (e) {
-        if (!e.timeout) throw e
-      }
-      if (run !== state.ocrRun) return null
-      const from = top === 0 ? -Infinity : top + overlap / 2
-      const to = bottom === h ? Infinity : bottom - overlap / 2
-      for (const l of toPage(got, top)) {
-        // Lines without a box can only be told apart by their text.
-        const keep = l.box
-          ? ((cy) => cy >= from && cy < to)(l.box.reduce((sum, p) => sum + p[1], 0) / 4 / scale)
-          : !lines.some((o) => !o.box && o.text === l.text)
-        if (keep) lines.push(l)
-      }
-      if (bottom === h) break
-    }
-    if (!answered) {
-      throw Object.assign(new Error('VisionKit 没有返回结果'), { timeout: true })
-    }
-    state.ms.ocr = Date.now() - t0
-    return lines
   },
 
   applyOcr(lines) {
@@ -576,6 +519,7 @@ Page({
     this.setData({
       stage: 'empty',
       ocr: 'idle',
+      ocrInfo: '',
       ocrText: '',
       ocrCount: 0,
       hasBoxes: false,

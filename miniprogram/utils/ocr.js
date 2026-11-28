@@ -5,12 +5,18 @@
 // The anchor shape (text / subtext / box with four normalised points) follows the official
 // demo miniprogram-demo/packageAPI/pages/ar/photo-ocr-detect.
 
-// No event arrives when an image has no text, so give up waiting after this long. A dense
-// page can take several seconds on a phone.
-const OCR_TIMEOUT = 10000
+// No event arrives when an image has no text, so stop waiting after this long. The request
+// still counts as in flight afterwards: an answer that arrives later is passed to `onLate`.
+const OCR_TIMEOUT = 30000
+// VisionKit answers requests in the order they were sent, without saying which one an
+// answer belongs to. So only one request is in flight at a time; a new one waits for the
+// previous answer, or this long at most.
+const IN_FLIGHT_LIMIT = 60000
 
 let session = null
-let pending = null
+// The request VisionKit is working on: { started, resolve, reject, timer, timedOut, onLate,
+// done (resolves once the answer arrives or the in-flight limit passes) }.
+let current = null
 
 export function ocrSupported() {
   return typeof wx.createVKSession === 'function' && (!wx.isVKSupport || wx.isVKSupport('v1'))
@@ -28,11 +34,18 @@ function startSession() {
     }
     const s = wx.createVKSession({ track: { OCR: { mode: 2 } }, version: 'v1', gl })
     s.on('updateAnchors', (anchors) => {
-      if (!pending) return
-      const { resolve: done, timer } = pending
-      pending = null
-      clearTimeout(timer)
-      done(anchors || [])
+      const req = current
+      if (!req) {
+        console.log('VisionKit answer with no request', (anchors || []).length)
+        return
+      }
+      current = null
+      clearTimeout(req.timer)
+      req.finish()
+      const ms = Date.now() - req.started
+      console.log('VisionKit answer', `${ms}ms`, (anchors || []).length, req.timedOut ? '(late)' : '')
+      if (!req.timedOut) req.resolve({ anchors: anchors || [], ms })
+      else if (req.onLate) req.onLate({ anchors: anchors || [], ms })
     })
     s.start((errno) => (errno ? reject(new Error(`VisionKit 启动失败 (${errno})`)) : resolve(s)))
   })
@@ -43,29 +56,49 @@ function startSession() {
 }
 
 /**
- * Recognises text in RGBA `bytes`. Resolves with lines `{ text, box }`, where `box` is the
- * four corners [tl, tr, br, bl] as [x, y] in pixels, or null when VisionKit gave none.
+ * Recognises text in RGBA `bytes`. Resolves with `{ lines, ms }`: lines `{ text, box }`, where
+ * `box` is the four corners [tl, tr, br, bl] as [x, y] in pixels, or null when VisionKit gave
+ * none; `ms` from sending the image to the answer. Rejects with `timeout: true` after
+ * OCR_TIMEOUT; if the answer comes later, `onLate` gets it in the same shape.
  */
-export async function recognize(bytes, width, height) {
+export async function recognize(bytes, width, height, onLate) {
   const s = await startSession()
-  // A newer page replaces a recognition still in flight; the caller drops the old result.
-  if (pending) {
-    clearTimeout(pending.timer)
-    pending.resolve([])
-    pending = null
+  // A newer page replaces a recognition still in flight: drop the old caller, but let
+  // VisionKit finish before sending more, or the answers get out of step.
+  const previous = current
+  if (previous) {
+    previous.onLate = null
+    if (!previous.timedOut) previous.resolve({ anchors: [], ms: 0, replaced: true })
+    previous.timedOut = true
+    await previous.done
   }
-  const anchors = await new Promise((resolve, reject) => {
-    const timeout = () => {
-      pending = null
-      reject(Object.assign(new Error(`VisionKit 在 ${OCR_TIMEOUT}ms 内没有返回结果`), { timeout: true }))
-    }
-    pending = { resolve, timer: setTimeout(timeout, OCR_TIMEOUT) }
+  const toResult = ({ anchors, ms, replaced }) => ({
+    lines: anchors.map((a) => toLine(a, width, height)).filter((l) => l.text),
+    ms,
+    replaced: !!replaced,
+  })
+  const result = await new Promise((resolve, reject) => {
+    let finish
+    const done = new Promise((r) => (finish = r))
+    const req = { started: Date.now(), resolve, timedOut: false, done, finish }
+    req.onLate = onLate && ((answer) => onLate(toResult(answer)))
+    req.timer = setTimeout(() => {
+      req.timedOut = true
+      reject(Object.assign(new Error(`VisionKit 在 ${OCR_TIMEOUT / 1000} 秒内没有返回结果`), { timeout: true }))
+      // Give up on the answer altogether after the in-flight limit.
+      setTimeout(() => {
+        if (current === req) {
+          current = null
+          req.finish()
+        }
+      }, IN_FLIGHT_LIMIT - OCR_TIMEOUT)
+    }, OCR_TIMEOUT)
+    current = req
     // runOCR wants an ArrayBuffer of exactly width * height * 4 bytes.
     const frameBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
     s.runOCR({ frameBuffer, width, height })
   })
-  console.log('VisionKit anchors', anchors.length)
-  return anchors.map((a) => toLine(a, width, height)).filter((l) => l.text)
+  return toResult(result)
 }
 
 function toLine(anchor, width, height) {

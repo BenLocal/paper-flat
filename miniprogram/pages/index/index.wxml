@@ -66,6 +66,7 @@
       </block>
     </view>
     <view class="timings">{{timings}}</view>
+    <view wx:if="{{ocrInfo}}" class="timings">{{ocrInfo}}</view>
     <view class="actions">
       <t-button size="medium" variant="outline" icon="edit-1" bind:tap="onBackToEdit">调整</t-button>
       <t-button size="medium" variant="outline" icon="textformat-bold" disabled="{{!ocrCount}}" bind:tap="onShowText">文字</t-button>
