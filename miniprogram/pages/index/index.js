@@ -1,4 +1,4 @@
-import init, { detect_quad, warp, enhance, resize } from '../../pkg/paper_flat.js'
+import init, { detect_page, warp, enhance, resize } from '../../pkg/paper_flat.js'
 import {
   canvasToFile,
   fitSize,
@@ -27,7 +27,8 @@ const MODES = [
 // Pixel buffers stay out of `data`: setData would copy them to the view layer.
 const state = {
   src: null, // { data, width, height } photo, at most MAX_SIDE
-  quad: null, // [tlx, tly, trx, try, brx, bry, blx, bly] in src pixels
+  quad: null, // [tlx, tly, trx, try, brx, bry, blx, bly] in src pixels; may lie outside it
+  bends: null, // per side (top, right, bottom, left) a, b of the edge's bend, see detect_page
   flat: null, // { data, width, height } flattened page
   view: null, // editor canvas
   result: null, // result canvas node
@@ -50,6 +51,32 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 const corners = (q) => [0, 1, 2, 3].map((i) => [q[2 * i], q[2 * i + 1]])
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const fullQuad = ({ width: w, height: h }) => [0, 0, w - 1, 0, w - 1, h - 1, 0, h - 1]
+
+/**
+ * Points along side `i` of `quad` (already in canvas pixels), bent by `bends` as described at
+ * detect_page: the edge lies `t (1 - t) (a + b t)` side lengths inside the straight side.
+ */
+function sidePoints(quad, bends, i, steps) {
+  const [ax, ay] = quad[i]
+  const [bx, by] = quad[(i + 1) % 4]
+  const a = bends ? bends[2 * i] : 0
+  const b = bends ? bends[2 * i + 1] : 0
+  const pts = []
+  for (let k = 0; k <= steps; k++) {
+    const t = k / steps
+    const off = t * (1 - t) * (a + b * t)
+    // (-dy, dx) is the inward normal, as long as the side.
+    pts.push([ax + (bx - ax) * t - (by - ay) * off, ay + (by - ay) * t + (bx - ax) * off])
+  }
+  return pts
+}
+
+/** Corner handles in canvas pixels, kept on the canvas when a corner lies outside the photo. */
+function handles(pts, view) {
+  const w = view.canvas.width / view.dpr
+  const h = view.canvas.height / view.dpr
+  return pts.map(([x, y]) => [clamp(x, 0, w), clamp(y, 0, h)])
+}
 
 function timed(key, fn) {
   const t0 = Date.now()
@@ -132,16 +159,17 @@ Page({
       const small = fitSize(src.width, src.height, DETECT_SIDE)
       const q = timed('detect', () => {
         const px = resize(src.data, src.width, src.height, small.width, small.height)
-        return detect_quad(px, small.width, small.height)
+        return detect_page(px, small.width, small.height)
       })
-      const found = q.length === 8
+      const found = q.length === 16
       const sx = src.width / small.width
       const sy = src.height / small.height
+      // Corners of a page running out of the frame lie outside the photo; keep them there, so
+      // the page keeps its shape. Bends are fractions of the side, so they need no scaling.
       state.quad = found
-        ? Array.from(q, (v, i) =>
-            i % 2 === 0 ? clamp(v * sx, 0, src.width - 1) : clamp(v * sy, 0, src.height - 1),
-          )
+        ? Array.from(q.subarray(0, 8), (v, i) => (i % 2 === 0 ? v * sx : v * sy))
         : fullQuad(src)
+      state.bends = found ? Array.from(q.subarray(8)) : null
 
       this.setData({ found, quad: state.quad.map(Math.round), timings: `找边 ${state.ms.detect}ms` })
       // Edge found: go straight to the flattened, enhanced page; 「调整」 there reopens the editor.
@@ -178,14 +206,16 @@ Page({
 
     const pts = corners(state.quad).map(([x, y]) => [x * scale, y * scale])
     ctx.beginPath()
-    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
+    ;[0, 1, 2, 3]
+      .flatMap((i) => sidePoints(pts, state.bends, i, 24).slice(1))
+      .forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
     ctx.closePath()
     ctx.fillStyle = 'rgba(0, 82, 217, 0.15)'
     ctx.fill()
     ctx.lineWidth = 2
     ctx.strokeStyle = '#0052d9'
     ctx.stroke()
-    pts.forEach(([x, y], i) => {
+    handles(pts, state.view).forEach(([x, y], i) => {
       ctx.beginPath()
       ctx.arc(x, y, i === state.drag ? 16 : 11, 0, Math.PI * 2)
       ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
@@ -210,8 +240,9 @@ Page({
     const { scale } = state.view
     let best = -1
     let bestDist = HANDLE_HIT
-    corners(state.quad).forEach(([x, y], i) => {
-      const d = Math.hypot(x * scale - t.x, y * scale - t.y)
+    const pts = corners(state.quad).map(([x, y]) => [x * scale, y * scale])
+    handles(pts, state.view).forEach(([x, y], i) => {
+      const d = Math.hypot(x - t.x, y - t.y)
       if (d < bestDist) {
         bestDist = d
         best = i
@@ -228,6 +259,13 @@ Page({
     const { width, height } = state.src
     state.quad[state.drag * 2] = clamp(t.x / scale, 0, width - 1)
     state.quad[state.drag * 2 + 1] = clamp(t.y / scale, 0, height - 1)
+    // The two sides at this corner no longer follow the detected edge; straighten them.
+    if (state.bends) {
+      for (const side of [state.drag, (state.drag + 3) % 4]) {
+        state.bends[2 * side] = 0
+        state.bends[2 * side + 1] = 0
+      }
+    }
     this.requestDraw()
   },
 
@@ -239,12 +277,14 @@ Page({
 
   onResetQuad() {
     state.quad = fullQuad(state.src)
+    state.bends = null
     this.drawEditor()
   },
 
   /** Sets the corners from the automated test. */
   setQuad(quad) {
     state.quad = quad.slice()
+    state.bends = null
     this.drawEditor()
   },
 
@@ -255,7 +295,7 @@ Page({
   async flatten() {
     try {
       this.setData({ busy: true, status: '正在拉平…' })
-      const { src, quad } = state
+      const { src, quad, bends } = state
       const [tl, tr, br, bl] = corners(quad)
       // Output keeps the page's proportions: the longer of each pair of opposite edges.
       const size = fitSize(
@@ -264,7 +304,15 @@ Page({
         MAX_SIDE,
       )
       const data = timed('warp', () =>
-        warp(src.data, src.width, src.height, Float32Array.from(quad), size.width, size.height),
+        warp(
+          src.data,
+          src.width,
+          src.height,
+          Float32Array.from(quad),
+          Float32Array.from(bends || []),
+          size.width,
+          size.height,
+        ),
       )
       if (data.length === 0) throw new Error('四个角不能构成四边形，请重新调整')
       state.flat = { data, ...size }
@@ -434,7 +482,16 @@ Page({
   },
 
   onRestart() {
-    Object.assign(state, { src: null, quad: null, flat: null, view: null, result: null, px: null, lines: [] })
+    Object.assign(state, {
+      src: null,
+      quad: null,
+      bends: null,
+      flat: null,
+      view: null,
+      result: null,
+      px: null,
+      lines: [],
+    })
     state.ocrRun++
     this.setData({
       stage: 'empty',

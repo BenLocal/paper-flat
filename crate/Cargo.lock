@@ -15,10 +15,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "opencv-no-c-core"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19e7dcc6105f6fc5da5bb136a5d36beb8429408d4b5c9babc24b4e4a889b78ae"
+
+[[package]]
+name = "opencv-no-c-imgproc"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f42cfd7a039dd10873ebd04d307037c39dc6bb0b33b172c686be797838334a3a"
+dependencies = [
+ "opencv-no-c-core",
+]
+
+[[package]]
 name = "paper-flat"
 version = "0.1.0"
 dependencies = [
+ "opencv-no-c-core",
+ "opencv-no-c-imgproc",
  "wasm-bindgen",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -104,4 +123,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core",
 ]

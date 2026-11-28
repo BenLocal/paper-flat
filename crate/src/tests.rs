@@ -31,8 +31,8 @@ const QUAD: [(f32, f32); 4] = [(80.0, 50.0), (330.0, 70.0), (300.0, 380.0), (60.
 #[test]
 fn detects_page_corners() {
     let (w, h) = (400, 440);
-    let q = detect_quad(&synthetic(w, h, QUAD), w as u32, h as u32);
-    assert_eq!(q.len(), 8);
+    let q = detect_page(&synthetic(w, h, QUAD), w as u32, h as u32);
+    assert_eq!(q.len(), 16);
     for (i, &(x, y)) in QUAD.iter().enumerate() {
         let (dx, dy) = (q[2 * i] - x, q[2 * i + 1] - y);
         assert!(
@@ -63,8 +63,8 @@ fn green_page_on_light_desk(w: usize, h: usize, quad: [(f32, f32); 4]) -> Vec<u8
 #[test]
 fn detects_page_darker_than_desk() {
     let (w, h) = (400, 440);
-    let q = detect_quad(&green_page_on_light_desk(w, h, QUAD), w as u32, h as u32);
-    assert_eq!(q.len(), 8);
+    let q = detect_page(&green_page_on_light_desk(w, h, QUAD), w as u32, h as u32);
+    assert_eq!(q.len(), 16);
     for (i, &(x, y)) in QUAD.iter().enumerate() {
         let (dx, dy) = (q[2 * i] - x, q[2 * i + 1] - y);
         assert!(
@@ -79,7 +79,7 @@ fn detects_page_darker_than_desk() {
 #[test]
 fn no_page_in_flat_image() {
     let img = vec![128u8; 100 * 100 * 4];
-    assert!(detect_quad(&img, 100, 100).is_empty());
+    assert!(detect_page(&img, 100, 100).is_empty());
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn warp_flattens_page() {
     let (w, h) = (400, 440);
     let img = synthetic(w, h, QUAD);
     let quad: Vec<f32> = QUAD.iter().flat_map(|&(x, y)| [x, y]).collect();
-    let out = warp(&img, w as u32, h as u32, &quad, 250, 300);
+    let out = warp(&img, w as u32, h as u32, &quad, &[], 250, 300);
     assert_eq!(out.len(), 250 * 300 * 4);
     // The output's border rows and columns lie on the page edge, so they are page (mean ~210,
     // with some text lines) rather than the dark desk (50).
@@ -108,17 +108,7 @@ fn warp_flattens_page() {
 fn warp_rejects_degenerate_quad() {
     let img = vec![0u8; 10 * 10 * 4];
     let line = [0.0, 0.0, 5.0, 5.0, 9.0, 9.0, 2.0, 2.0];
-    assert!(warp(&img, 10, 10, &line, 5, 5).is_empty());
-}
-
-#[test]
-fn identity_homography() {
-    let p = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
-    let m = geometry::homography(&p, &p).unwrap();
-    let expect = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-    for (a, b) in m.iter().zip(expect) {
-        assert!((a - b).abs() < 1e-9);
-    }
+    assert!(warp(&img, 10, 10, &line, &[], 5, 5).is_empty());
 }
 
 #[test]
@@ -201,7 +191,7 @@ fn enhance_keeps_colour_on_white_paper() {
 #[test]
 fn rejects_bad_sizes() {
     assert!(resize(&[0; 12], 2, 2, 1, 1).is_empty());
-    assert!(detect_quad(&[0; 4], 2, 2).is_empty());
+    assert!(detect_page(&[0; 4], 2, 2).is_empty());
     assert!(enhance(&[0; 4], 0, 1, 2).is_empty());
 }
 
@@ -215,4 +205,191 @@ fn resize_keeps_flat_color() {
         .0
         .iter()
         .all(|p| *p == [200, 100, 50, 255]));
+}
+
+/// Corners `q[2i], q[2i + 1]` are each within `tol` of `want`.
+fn assert_corners(q: &[f32], want: [(f32, f32); 4], tol: f32) {
+    for (i, &(x, y)) in want.iter().enumerate() {
+        let (gx, gy) = (q[2 * i], q[2 * i + 1]);
+        assert!(
+            (gx - x).hypot(gy - y) < tol,
+            "corner {i}: got ({gx}, {gy}), want ({x}, {y}); all: {:?}",
+            &q[..8]
+        );
+    }
+}
+
+#[test]
+fn finds_corners_outside_the_frame() {
+    // The page runs out of the left of the photo; its bottom left corner is outside.
+    let (w, h) = (400, 300);
+    let quad = [(80.0, 40.0), (330.0, 60.0), (360.0, 270.0), (-40.0, 260.0)];
+    let q = detect_page(&synthetic(w, h, quad), w as u32, h as u32);
+    assert_eq!(q.len(), 16);
+    // The sides are extended to where they meet, so the corners keep the page's true shape.
+    assert_corners(&q, quad.map(|(x, y)| (x, y)), 12.0);
+}
+
+/// Dark desk with a light page whose bottom edge bows down by `sag` pixels in the middle,
+/// like the free edge of a curled sheet, with dark text lines that follow the curve.
+fn bowed_page(w: usize, h: usize, sag: f32) -> Vec<u8> {
+    let (left, right, top, bottom) = (80.0f32, 320.0f32, 60.0f32, 360.0f32);
+    let mut img = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let (xf, yf) = (x as f32, y as f32);
+            let t = ((xf - left) / (right - left)).clamp(0.0, 1.0);
+            let bow = 4.0 * t * (1.0 - t) * sag;
+            let edge = bottom + bow;
+            let v = if xf >= left && xf <= right && yf >= top && yf <= edge {
+                // Text lines bow with the page, a little less the further up.
+                let s = (yf - top) / (edge - top);
+                let row = top + s * (bottom - top);
+                if (row as usize) % 30 < 3 && x % 60 > 10 {
+                    60
+                } else {
+                    220
+                }
+            } else {
+                50
+            };
+            img[(y * w + x) * 4..][..4].copy_from_slice(&[v, v, v, 255]);
+        }
+    }
+    img
+}
+
+#[test]
+fn bowed_edge_is_flattened() {
+    let (w, h) = (400, 440);
+    let sag = 30.0;
+    let img = bowed_page(w, h, sag);
+    let q = detect_page(&img, w as u32, h as u32);
+    assert_eq!(q.len(), 16);
+    // The bottom side bends away from the page (negative offset), by about sag / side length.
+    let (a, b) = (q[12] as f64, q[13] as f64);
+    let mid = 0.25 * (a + b * 0.5);
+    assert!(
+        (mid * 240.0 + sag as f64).abs() < 10.0,
+        "bottom bend {a}, {b}: {} px at the middle",
+        mid * 240.0
+    );
+
+    // Flattened with the bend, the bottom rows are page all the way across; straight, the
+    // middle of the bowed edge is cut off and the corners pick up desk.
+    let (ow, oh) = (240, 300);
+    let bottom_row_mean = |out: &[u8]| {
+        (0..ow)
+            .map(|x| out[((oh - 3) * ow + x) * 4] as usize)
+            .sum::<usize>()
+            / ow
+    };
+    let curved = warp(
+        &img,
+        w as u32,
+        h as u32,
+        &q[..8],
+        &q[8..],
+        ow as u32,
+        oh as u32,
+    );
+    let straight = warp(&img, w as u32, h as u32, &q[..8], &[], ow as u32, oh as u32);
+    assert!(
+        bottom_row_mean(&curved) > 180,
+        "curved: {}",
+        bottom_row_mean(&curved)
+    );
+    // Along a straight bottom the edge of the bow is below the cut, so text rows near the
+    // bottom are curved: row by row, the dark run of a text line shifts with x.
+    let dark_rows = |out: &[u8], x: usize| {
+        (0..oh)
+            .filter(|&y| out[(y * ow + x) * 4] < 120)
+            .collect::<Vec<_>>()
+    };
+    let (l, m) = (dark_rows(&curved, 30), dark_rows(&curved, 120));
+    let (sl, sm) = (dark_rows(&straight, 30), dark_rows(&straight, 120));
+    let last = |v: &[usize]| v.last().copied().unwrap_or(0) as i64;
+    assert!(
+        (last(&l) - last(&m)).abs() <= 4,
+        "with the bend the last text line is level: {} vs {}",
+        last(&l),
+        last(&m)
+    );
+    assert!(
+        (last(&sl) - last(&sm)).abs() > (last(&l) - last(&m)).abs(),
+        "without it the last text line sags: {} vs {}",
+        last(&sl),
+        last(&sm)
+    );
+}
+
+/// Decodes `images/<name>` to RGBA.
+fn photo(name: &str) -> (Vec<u8>, usize, usize) {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    let path = format!("{}/../images/{name}", env!("CARGO_MANIFEST_DIR"));
+    let data = std::fs::read(&path).unwrap();
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(&data), options);
+    let pixels = decoder.decode().unwrap();
+    let (w, h) = decoder.dimensions().unwrap();
+    (pixels, w, h)
+}
+
+/// Runs detection the way the page does (on a copy with a 480 px long side) and returns the
+/// corners in photo pixels.
+fn detect_photo(name: &str) -> Vec<f32> {
+    let (px, w, h) = photo(name);
+    let s = 480.0 / w.max(h) as f32;
+    let (sw, sh) = ((w as f32 * s).round() as u32, (h as f32 * s).round() as u32);
+    let small = resize(&px, w as u32, h as u32, sw, sh);
+    let q = detect_page(&small, sw, sh);
+    assert_eq!(q.len(), 16, "{name}: no page found");
+    q[..8]
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            if i % 2 == 0 {
+                v * w as f32 / sw as f32
+            } else {
+                v * h as f32 / sh as f32
+            }
+        })
+        .collect()
+}
+
+// Corners checked by eye on the photos, 1080x1920. The tolerance is a few pixels of the
+// 480 px copy detection runs on.
+
+#[test]
+fn photo_green_card_running_out_of_frame() {
+    // Green card on a pale table; the bottom of the card is outside the photo.
+    let q = detect_photo("w1.jpg");
+    assert_corners(
+        &q,
+        [
+            (181.0, 522.0),
+            (955.0, 532.0),
+            (1188.0, 1898.0),
+            (-192.0, 1827.0),
+        ],
+        30.0,
+    );
+}
+
+#[test]
+fn photo_sheet_on_sunlit_mat() {
+    // White sheet with a light blue border on a beige mat, half in shadow, the mat as bright
+    // as the paper where the sun falls on it. The top left corner is curled up; its corner is
+    // where the straight parts of the top and left edges meet.
+    let q = detect_photo("w2.jpg");
+    assert_corners(
+        &q,
+        [
+            (66.0, 464.0),
+            (907.0, 488.0),
+            (1082.0, 1573.0),
+            (55.0, 1617.0),
+        ],
+        30.0,
+    );
 }
