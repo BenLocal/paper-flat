@@ -19,7 +19,7 @@ use cv_core::{BorderType, Point, Result, Size};
 use cv_imgproc::{dilate, get_structuring_element, MorphShape};
 
 /// Long side of the image the lines are measured on, in pixels.
-const WORK_SIDE: usize = 800;
+const WORK_SIDE: usize = 600;
 
 /// Number of vertical strips across the page.
 const STRIPS: usize = 24;
@@ -48,33 +48,59 @@ const MAX_SHIFT: f64 = 0.08;
 /// Spacing of the displacement field's grid, in working-image pixels.
 const CELL: usize = 4;
 
-/// Returns the page with its text lines straightened, or a copy if it has too little text.
-pub fn straighten(rgba: &[u8], w: usize, h: usize) -> Result<Vec<u8>> {
+/// Long side of the working copy for a page of `w` x `h`, and its scale.
+pub fn work_size(w: usize, h: usize) -> (usize, usize, f64) {
     let scale = (WORK_SIDE as f64 / w.max(h) as f64).min(1.0);
-    let (sw, sh) = (
+    (
         ((w as f64 * scale).round() as usize).max(1),
         ((h as f64 * scale).round() as usize).max(1),
-    );
+        scale,
+    )
+}
+
+/// How to straighten a page, measured on its working copy (see `work_size`).
+pub struct Correction {
+    first: Field,
+    second: Option<Field>,
+    scale: f64,
+}
+
+impl Correction {
+    /// Measures the text lines of the working copy `small`; `None` with too little text.
+    pub fn measure(small: &[u8], sw: usize, sh: usize, scale: f64) -> Result<Option<Self>> {
+        let Some(first) = estimate(small, sw, sh)? else {
+            return Ok(None);
+        };
+        let once = remap(small, sw, sh, |x, y| y + first.at(x, y), 1.0);
+        let second = estimate(&once, sw, sh)?;
+        Ok(Some(Correction {
+            first,
+            second,
+            scale,
+        }))
+    }
+
+    /// Row of the uncorrected page that output pixel `(x, y)` comes from, in the page's own
+    /// pixels.
+    pub fn row(&self, x: f64, y: f64) -> f64 {
+        let (x, y) = (x * self.scale, y * self.scale);
+        let y = self.second.as_ref().map_or(y, |f| y + f.at(x, y));
+        (y + self.first.at(x, y)) / self.scale
+    }
+}
+
+/// Returns the page with its text lines straightened, or a copy if it has too little text.
+pub fn straighten(rgba: &[u8], w: usize, h: usize) -> Result<Vec<u8>> {
+    let (sw, sh, scale) = work_size(w, h);
     let small = if scale < 1.0 {
         bytes(&resize(&mat(rgba, w, h, 4)?, sw, sh)?)?
     } else {
         rgba.to_vec()
     };
-    let Some(first) = estimate(&small, sw, sh)? else {
-        return Ok(rgba.to_vec());
-    };
-    let once = remap(&small, sw, sh, |x, y| y + first.at(x, y), 1.0);
-    let second = estimate(&once, sw, sh)?;
-    Ok(remap(
-        rgba,
-        w,
-        h,
-        |x, y| {
-            let y = second.as_ref().map_or(y, |f| y + f.at(x, y));
-            y + first.at(x, y)
-        },
-        scale,
-    ))
+    Ok(match Correction::measure(&small, sw, sh, scale)? {
+        Some(c) => remap(rgba, w, h, |x, y| c.row(x, y), 1.0),
+        None => rgba.to_vec(),
+    })
 }
 
 /// Samples every output pixel from the same column at the row `source(x, y)`, both in
@@ -123,8 +149,21 @@ fn sample(grid: &[f64], cols: usize, rows: usize, x: f64, y: f64) -> f64 {
     top * (1.0 - fy) + bottom * fy
 }
 
-/// Measures the text lines' slopes and turns them into a displacement field.
-fn estimate(rgba: &[u8], w: usize, h: usize) -> Result<Option<Field>> {
+/// Slopes of the text lines between neighbouring strips, on a grid of `cols` strip boundaries
+/// by `rows` window centres, with weights (mean 1; 0 where nothing matched).
+struct Slopes {
+    slopes: Vec<f64>,
+    weights: Vec<f64>,
+    cols: usize,
+    rows: usize,
+    /// Strip width, and the first window centre and the spacing between centres, in pixels.
+    strip: f64,
+    first: usize,
+    step: usize,
+}
+
+/// Measures the text lines' slopes; `None` without enough text.
+fn measure(rgba: &[u8], w: usize, h: usize) -> Result<Option<Slopes>> {
     let strip = w as f64 / STRIPS as f64;
     let win = (h as f64 * WINDOW) as usize;
     let max_shift = (strip * MAX_SLOPE) as usize;
@@ -156,6 +195,47 @@ fn estimate(rgba: &[u8], w: usize, h: usize) -> Result<Option<Field>> {
     }
     let mean = weights.iter().sum::<f64>() / found as f64;
     weights.iter_mut().for_each(|v| *v /= mean);
+    Ok(Some(Slopes {
+        slopes,
+        weights,
+        cols,
+        rows,
+        strip,
+        first,
+        step,
+    }))
+}
+
+/// Root mean square of the measured text line slopes: about 0 for straight, level lines.
+/// `None` without enough text.
+#[cfg(test)]
+pub fn waviness(rgba: &[u8], w: usize, h: usize) -> Result<Option<f64>> {
+    Ok(measure(rgba, w, h)?.map(|m| {
+        let total: f64 = m.weights.iter().sum();
+        let sum: f64 = m
+            .slopes
+            .iter()
+            .zip(&m.weights)
+            .map(|(s, wt)| s * s * wt)
+            .sum();
+        (sum / total).sqrt()
+    }))
+}
+
+/// Measures the text lines' slopes and turns them into a displacement field.
+fn estimate(rgba: &[u8], w: usize, h: usize) -> Result<Option<Field>> {
+    let Some(Slopes {
+        slopes,
+        mut weights,
+        cols,
+        rows,
+        strip,
+        first,
+        step,
+    }) = measure(rgba, w, h)?
+    else {
+        return Ok(None);
+    };
 
     // Smooth, then drop the weight of measurements far from the smooth result and redo it.
     let grid = smooth(&slopes, &weights, cols, rows);

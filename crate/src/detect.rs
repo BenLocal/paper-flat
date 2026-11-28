@@ -19,12 +19,12 @@
 //!
 //! The user can drag the corners in the UI when this gets them wrong.
 
-use crate::image::{box_blur, bytes, gray, mat, otsu};
+use crate::image::{box_blur, bytes, close5, gaussian5, gray, mat, otsu};
 use cv_core::{BorderType, Mat, MatLike, Point, Result, Size};
 use cv_imgproc::{
     approx_poly_dp, arc_length, canny, connected_components_with_stats, contour_area, convex_hull,
-    dilate, find_contours, fit_line, gaussian_blur, get_structuring_element, is_contour_convex,
-    morphology_ex, ContourApproximation, FitDistance, MorphShape, MorphType, RetrievalMode,
+    dilate, find_contours, fit_line, get_structuring_element, is_contour_convex,
+    ContourApproximation, FitDistance, MorphShape, RetrievalMode,
 };
 
 /// Corners are pulled this fraction of the way towards the centre. Found on a downscaled
@@ -161,19 +161,10 @@ fn edges(img: &Mat) -> Result<Mat> {
         chroma(0, 0.713),
         chroma(2, 0.564),
     ];
-    let kernel = get_structuring_element(MorphShape::Rect, Size::new(5, 5), Point::new(-1, -1))?;
     let mut out = vec![0u8; w * h];
     for (c, ch) in channels.iter().enumerate() {
         // Closing (max, then min) removes dark strokes thinner than the kernel: text.
-        let closed = morphology_ex(
-            &mat(ch, w, h, 1)?,
-            MorphType::Close,
-            &kernel,
-            Point::new(-1, -1),
-            1,
-            BorderType::Replicate,
-        )?;
-        let blurred = gaussian_blur(&closed, Size::new(5, 5), 0.0, 0.0, BorderType::Replicate)?;
+        let blurred = mat(&gaussian5(&close5(ch, w, h), w, h), w, h, 1)?;
         let (lo, hi) = if c == 0 {
             LIGHTNESS_CANNY
         } else {

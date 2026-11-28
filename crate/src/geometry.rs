@@ -26,6 +26,22 @@ pub fn warp(
     out_w: usize,
     out_h: usize,
 ) -> Result<Vec<u8>> {
+    warp_with(rgba, w, h, corners, bends, out_w, out_h, |_, y| y)
+}
+
+/// Like `warp`, but output pixel `(x, y)` shows row `row(x, y)` of the flattened page instead
+/// of row `y` (same column), so a correction such as `straighten` is applied in the same pass.
+#[allow(clippy::too_many_arguments)]
+pub fn warp_with(
+    rgba: &[u8],
+    w: usize,
+    h: usize,
+    corners: [P; 4],
+    bends: [P; 4],
+    out_w: usize,
+    out_h: usize,
+    row: impl Fn(f64, f64) -> f64,
+) -> Result<Vec<u8>> {
     let (rw, rh) = ((out_w - 1) as f64, (out_h - 1) as f64);
     let rect = [(0.0, 0.0), (rw, 0.0), (rw, rh), (0.0, rh)];
     // Inverse mapping: for every output pixel, where it comes from in the photo.
@@ -41,12 +57,18 @@ pub fn warp(
     };
 
     let mut out = vec![0u8; out_w * out_h * 4];
-    for (y, row) in out.chunks_exact_mut(out_w * 4).enumerate() {
-        let (yf, v) = (y as f64, frac(y, out_h));
-        // The right and left sides' displacements depend only on the row.
-        let (right, left) = (sides[1].displacement(v), sides[3].displacement(1.0 - v));
-        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    let v_of = |y: f64| {
+        if out_h > 1 {
+            y / (out_h - 1) as f64
+        } else {
+            0.0
+        }
+    };
+    for (y, line) in out.chunks_exact_mut(out_w * 4).enumerate() {
+        for (x, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let xf = x as f64;
+            let yf = row(xf, y as f64);
+            let v = v_of(yf);
             let d = m[6] * xf + m[7] * yf + m[8];
             if d.abs() < 1e-12 {
                 continue;
@@ -57,6 +79,7 @@ pub fn warp(
                 let u = frac(x, out_w);
                 let top = sides[0].displacement(u);
                 let bottom = sides[2].displacement(1.0 - u);
+                let (right, left) = (sides[1].displacement(v), sides[3].displacement(1.0 - v));
                 sx += (1.0 - v) * top.0 + v * bottom.0 + u * right.0 + (1.0 - u) * left.0;
                 sy += (1.0 - v) * top.1 + v * bottom.1 + u * right.1 + (1.0 - u) * left.1;
             }

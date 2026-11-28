@@ -1,4 +1,4 @@
-import init, { detect_page, warp, straighten, enhance, resize } from '../../pkg/paper_flat.js'
+import init, { detect_page, flatten as flattenPage, enhance, resize } from '../../pkg/paper_flat.js'
 import {
   canvasToFile,
   fitSize,
@@ -11,13 +11,15 @@ import {
 import { drawPrinted, ocrSupported, recognize } from '../../utils/ocr.js'
 
 // Longest side of the working image. Bigger costs memory and time on the phone.
-const MAX_SIDE = 2000
+const MAX_SIDE = 1600
 // Longest side of the copy used to find the page.
-const DETECT_SIDE = 480
-// Longest sides tried for text recognition, in order. VisionKit gives no answer at all for a
-// full-size page (about 2000 px), so it gets a smaller copy, and a smaller one still if the
-// first times out.
-const OCR_SIDES = [1280, 960]
+const DETECT_SIDE = 360
+// Longest side of the copy used for text recognition: VisionKit gives no answer at all for a
+// full-size page (about 2000 px).
+const OCR_SIDE = 1280
+// When the whole page times out, it is recognised in bands this tall (as a fraction of the
+// width, close to a camera frame), each overlapping the next by a quarter.
+const OCR_BAND = 0.75
 // How close (CSS px) a touch must be to a corner to grab it.
 const HANDLE_HIT = 40
 
@@ -176,10 +178,13 @@ Page({
       state.bends = found ? Array.from(q.subarray(8)) : null
 
       this.setData({ found, quad: state.quad.map(Math.round), timings: `找边 ${state.ms.detect}ms` })
-      // Edge found: go straight to the flattened, enhanced page; 「调整」 there reopens the editor.
-      if (found) return this.flatten()
-      await this.showEditor()
-      this.setData({ busy: false, status: '没找到文档边缘，请拖动四个角对齐文档，然后点「拉平」' })
+      // Go straight to the flattened, enhanced page; 「调整」 there reopens the editor. Without
+      // an edge the whole photo is used: a close-up of a book has no page outline in view, and
+      // its text lines still get straightened.
+      const flattened = await this.flatten()
+      if (flattened && !found) {
+        this.setData({ status: '没找到文档边缘，已按整张图处理；需要时点「调整」框选文档' })
+      }
     } catch (e) {
       this.fail('打开图片失败', e)
     }
@@ -307,8 +312,9 @@ Page({
         Math.max(dist(tl, bl), dist(tr, br)),
         MAX_SIDE,
       )
+      // Perspective, bent edges and, from the text lines, waves inside the page, in one pass.
       const data = timed('warp', () =>
-        warp(
+        flattenPage(
           src.data,
           src.width,
           src.height,
@@ -319,9 +325,7 @@ Page({
         ),
       )
       if (data.length === 0) throw new Error('四个角不能构成四边形，请重新调整')
-      // Waves and creases inside the page, measured from its text lines.
-      const straight = timed('straighten', () => straighten(data, size.width, size.height))
-      state.flat = { data: straight.length ? straight : data, ...size }
+      state.flat = { data, ...size }
       state.lines = []
       await this.setDataAsync({
         stage: 'result',
@@ -334,8 +338,10 @@ Page({
       })
       await this.renderResult()
       this.runOcr()
+      return true
     } catch (e) {
       this.fail('拉平失败', e)
+      return false
     }
   },
 
@@ -348,32 +354,8 @@ Page({
     }
     try {
       this.setData({ ocr: 'running' })
-      const { px, flat } = state
-      let lines = null
-      for (const [i, side] of OCR_SIDES.entries()) {
-        const size = fitSize(flat.width, flat.height, side)
-        const scale = flat.width / size.width
-        const small =
-          scale > 1 ? resize(px, flat.width, flat.height, size.width, size.height) : px
-        const t0 = Date.now()
-        try {
-          lines = await recognize(small, size.width, size.height)
-        } catch (e) {
-          if (run !== state.ocrRun) return
-          console.log('OCR', `${size.width}x${size.height}`, `${Date.now() - t0}ms`, e.message)
-          if (!e.timeout || i === OCR_SIDES.length - 1) throw e
-          continue
-        }
-        if (run !== state.ocrRun) return
-        state.ms.ocr = Date.now() - t0
-        console.log('OCR', `${size.width}x${size.height}`, `${state.ms.ocr}ms`, `${lines.length} lines`)
-        // Boxes back to the page's own pixels.
-        lines = lines.map((l) => ({
-          ...l,
-          box: l.box && l.box.map(([x, y]) => [x * scale, y * scale]),
-        }))
-        break
-      }
+      const lines = await this.recognizePage(run)
+      if (!lines) return
       this.applyOcr(lines)
     } catch (e) {
       if (run !== state.ocrRun) return
@@ -383,6 +365,77 @@ Page({
   },
 
   /** Takes recognised lines `{ text, box }`; the automated test calls this with fixed lines. */
+  /**
+   * Recognises the current page: a copy at most OCR_SIDE pixels long, or band by band if that
+   * times out. Lines are in the page's own pixels. Resolves null once a newer page took over.
+   */
+  async recognizePage(run) {
+    const { px, flat } = state
+    const size = fitSize(flat.width, flat.height, OCR_SIDE)
+    const { width: w, height: h } = size
+    const scale = flat.width / w
+    const img = scale > 1 ? resize(px, flat.width, flat.height, w, h) : px
+    const attempt = async (data, height, label) => {
+      const t0 = Date.now()
+      try {
+        const lines = await recognize(data, w, height)
+        console.log('OCR', label, `${w}x${height}`, `${Date.now() - t0}ms`, `${lines.length} lines`)
+        return lines
+      } catch (e) {
+        console.log('OCR', label, `${w}x${height}`, `${Date.now() - t0}ms`, e.message)
+        throw e
+      }
+    }
+    const toPage = (lines, dy) =>
+      lines.map((l) => ({
+        ...l,
+        box: l.box && l.box.map(([x, y]) => [x * scale, (y + dy) * scale]),
+      }))
+
+    const t0 = Date.now()
+    try {
+      const lines = await attempt(img, h, 'page')
+      if (run !== state.ocrRun) return null
+      state.ms.ocr = Date.now() - t0
+      return toPage(lines, 0)
+    } catch (e) {
+      if (!e.timeout || run !== state.ocrRun) throw e
+    }
+
+    // Rows are contiguous in RGBA, so a band is a slice. Each band keeps the lines whose
+    // centre falls in its share of the overlaps, so no line is counted twice.
+    const band = Math.min(h, Math.round(w * OCR_BAND))
+    const overlap = Math.round(band / 4)
+    const lines = []
+    let answered = false
+    for (let top = 0; ; top += band - overlap) {
+      const bottom = Math.min(h, top + band)
+      let got = []
+      try {
+        got = await attempt(img.subarray(top * w * 4, bottom * w * 4), bottom - top, `band ${top}`)
+        answered = true
+      } catch (e) {
+        if (!e.timeout) throw e
+      }
+      if (run !== state.ocrRun) return null
+      const from = top === 0 ? -Infinity : top + overlap / 2
+      const to = bottom === h ? Infinity : bottom - overlap / 2
+      for (const l of toPage(got, top)) {
+        // Lines without a box can only be told apart by their text.
+        const keep = l.box
+          ? ((cy) => cy >= from && cy < to)(l.box.reduce((sum, p) => sum + p[1], 0) / 4 / scale)
+          : !lines.some((o) => !o.box && o.text === l.text)
+        if (keep) lines.push(l)
+      }
+      if (bottom === h) break
+    }
+    if (!answered) {
+      throw Object.assign(new Error('VisionKit 没有返回结果'), { timeout: true })
+    }
+    state.ms.ocr = Date.now() - t0
+    return lines
+  },
+
   applyOcr(lines) {
     state.lines = lines
     this.setData({
@@ -407,11 +460,11 @@ Page({
     state.result = canvas
     state.px = px
     this.drawResult()
-    const { detect, warp: w, straighten: st = 0, enhance: en } = state.ms
+    const { detect, warp: w, enhance: en } = state.ms
     this.setData({
       busy: false,
       status: scale < 1 ? '点图片可放大查看，保存时导出原尺寸' : '点图片可放大查看',
-      timings: `找边 ${detect}ms · 拉平 ${w + st}ms · ${mode.label} ${en}ms`,
+      timings: `找边 ${detect}ms · 拉平 ${w}ms · ${mode.label} ${en}ms`,
     })
   },
 

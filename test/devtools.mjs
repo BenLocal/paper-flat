@@ -13,7 +13,7 @@ import { drawSample } from './sample.mjs'
 
 const cliPath = process.env.WECHAT_DEVTOOLS_CLI || '/Applications/wechatwebdevtools.app/Contents/MacOS/cli'
 const projectPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../miniprogram')
-// Corners are found on a 480 px copy of the 1200x1600 sample and pulled 1% towards the
+// Corners are found on a 360 px copy of the 1200x1600 sample and pulled 1% towards the
 // centre (see crate/src/detect.rs), so they land up to ~20 px inside the true ones.
 const CORNER_TOLERANCE = 25
 
