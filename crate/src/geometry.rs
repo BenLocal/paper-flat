@@ -92,7 +92,7 @@ impl Side {
 
 /// Bilinear sample of an RGBA pixel at `(x, y)`, clamped to the image; alpha is 255.
 #[inline]
-fn bilinear(rgba: &[u8], w: usize, h: usize, x: f32, y: f32, out: &mut [u8; 4]) {
+pub(crate) fn bilinear(rgba: &[u8], w: usize, h: usize, x: f32, y: f32, out: &mut [u8; 4]) {
     let x = x.clamp(0.0, (w - 1) as f32);
     let y = y.clamp(0.0, (h - 1) as f32);
     // Truncation is floor here because x and y are not negative.

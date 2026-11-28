@@ -3,6 +3,7 @@
 //! - `resize`：缩放 RGBA 图像（找边前缩小、编辑界面显示）
 //! - `detect_page`：找出照片里文档的四个角，以及每条边的弯曲程度
 //! - `warp`：按四个角做透视变换、按弯曲的边做校正，把文档拉平
+//! - `straighten`：按文字行把拉平后页面里的波浪、折痕拉直
 //! - `enhance`：原图 / 灰度 / 增强 / 黑白
 //!
 //! The image operations come from opencv-no-c, a pure-Rust port of OpenCV's core and imgproc.
@@ -14,6 +15,7 @@ mod detect;
 mod enhance;
 mod geometry;
 mod image;
+mod straighten;
 
 use wasm_bindgen::prelude::*;
 
@@ -92,6 +94,16 @@ pub fn warp(
         out_h as usize,
     )
     .unwrap_or_default()
+}
+
+/// Straightens the text lines of a flattened page, removing waves and creases inside it.
+/// Returns the image unchanged when it has too little text, an empty array on bad input.
+#[wasm_bindgen]
+pub fn straighten(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    if !valid(rgba, w, h) {
+        return Vec::new();
+    }
+    straighten::straighten(rgba, w as usize, h as usize).unwrap_or_else(|_| rgba.to_vec())
 }
 
 /// Applies a filter: 0 original, 1 grayscale, 2 document enhancement, 3 black and white.

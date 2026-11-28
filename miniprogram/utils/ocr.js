@@ -5,8 +5,9 @@
 // The anchor shape (text / subtext / box with four normalised points) follows the official
 // demo miniprogram-demo/packageAPI/pages/ar/photo-ocr-detect.
 
-// No event arrives when an image has no text, so give up waiting after this long.
-const OCR_TIMEOUT = 8000
+// No event arrives when an image has no text, so give up waiting after this long. A dense
+// page can take several seconds on a phone.
+const OCR_TIMEOUT = 15000
 
 let session = null
 let pending = null
@@ -53,12 +54,17 @@ export async function recognize(bytes, width, height) {
     pending.resolve([])
     pending = null
   }
-  const anchors = await new Promise((resolve) => {
-    pending = { resolve, timer: setTimeout(() => ((pending = null), resolve([])), OCR_TIMEOUT) }
+  const anchors = await new Promise((resolve, reject) => {
+    const timeout = () => {
+      pending = null
+      reject(Object.assign(new Error(`VisionKit 在 ${OCR_TIMEOUT}ms 内没有返回结果`), { timeout: true }))
+    }
+    pending = { resolve, timer: setTimeout(timeout, OCR_TIMEOUT) }
     // runOCR wants an ArrayBuffer of exactly width * height * 4 bytes.
     const frameBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
     s.runOCR({ frameBuffer, width, height })
   })
+  console.log('VisionKit anchors', anchors.length)
   return anchors.map((a) => toLine(a, width, height)).filter((l) => l.text)
 }
 

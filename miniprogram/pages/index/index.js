@@ -1,4 +1,4 @@
-import init, { detect_page, warp, enhance, resize } from '../../pkg/paper_flat.js'
+import init, { detect_page, warp, straighten, enhance, resize } from '../../pkg/paper_flat.js'
 import {
   canvasToFile,
   fitSize,
@@ -108,7 +108,7 @@ Page({
     quad: [],
     found: false,
     resultSize: '',
-    ocr: 'idle', // idle | running | done | unsupported | error
+    ocr: 'idle', // idle | running | done | timeout | unsupported | error
     ocrText: '',
     ocrCount: 0,
     hasBoxes: false, // some line came with a position, so it can be redrawn in print
@@ -315,7 +315,9 @@ Page({
         ),
       )
       if (data.length === 0) throw new Error('四个角不能构成四边形，请重新调整')
-      state.flat = { data, ...size }
+      // Waves and creases inside the page, measured from its text lines.
+      const straight = timed('straighten', () => straighten(data, size.width, size.height))
+      state.flat = { data: straight.length ? straight : data, ...size }
       state.lines = []
       await this.setDataAsync({
         stage: 'result',
@@ -347,11 +349,12 @@ Page({
       const lines = await recognize(px, flat.width, flat.height)
       if (run !== state.ocrRun) return
       state.ms.ocr = Date.now() - t0
+      console.log('OCR', `${flat.width}x${flat.height}`, `${state.ms.ocr}ms`, `${lines.length} lines`)
       this.applyOcr(lines)
     } catch (e) {
       if (run !== state.ocrRun) return
       console.error('OCR', e)
-      this.setData({ ocr: 'error' })
+      this.setData({ ocr: e && e.timeout ? 'timeout' : 'error' })
     }
   },
 
@@ -380,11 +383,11 @@ Page({
     state.result = canvas
     state.px = px
     this.drawResult()
-    const { detect, warp: w, enhance: en } = state.ms
+    const { detect, warp: w, straighten: st = 0, enhance: en } = state.ms
     this.setData({
       busy: false,
       status: scale < 1 ? '点图片可放大查看，保存时导出原尺寸' : '点图片可放大查看',
-      timings: `找边 ${detect}ms · 拉平 ${w}ms · ${mode.label} ${en}ms`,
+      timings: `找边 ${detect}ms · 拉平 ${w + st}ms · ${mode.label} ${en}ms`,
     })
   },
 

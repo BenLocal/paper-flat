@@ -393,3 +393,70 @@ fn photo_sheet_on_sunlit_mat() {
         30.0,
     );
 }
+
+/// White page with rows of dark "characters" whose lines follow `wave(x)` up and down.
+fn wavy_text(w: usize, h: usize, wave: impl Fn(f32) -> f32) -> Vec<u8> {
+    let mut img = vec![255u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let y0 = y as f32 - wave(x as f32);
+            let ink = y0 > 30.0 && y0 < h as f32 - 30.0 && y0 % 32.0 < 14.0 && x % 18 < 14;
+            if ink && x > 20 && x < w - 20 {
+                img[(y * w + x) * 4..][..3].copy_from_slice(&[40, 40, 40]);
+            }
+        }
+    }
+    img
+}
+
+/// Mean over the page's columns of how far each text line's centre strays from its own mean.
+fn waviness(img: &[u8], w: usize, h: usize) -> f32 {
+    let (mut total, mut n) = (0.0, 0);
+    // Ink-weighted centre row of every fourth line, per character column; the window reaches
+    // 16 rows either side of the line's middle, short of the neighbouring lines.
+    for line in (5..(h - 100) / 32).step_by(4) {
+        let top = 30 + 32 * line + 7 - 16;
+        let centres: Vec<f32> = (30..w - 30)
+            .step_by(18)
+            .filter_map(|x0| {
+                let (mut s, mut c) = (0.0, 0.0);
+                for y in top..top + 32 {
+                    for x in x0..x0 + 14 {
+                        if img[(y * w + x) * 4] < 128 {
+                            s += y as f32;
+                            c += 1.0;
+                        }
+                    }
+                }
+                (c > 0.0).then(|| s / c)
+            })
+            .collect();
+        let mean = centres.iter().sum::<f32>() / centres.len() as f32;
+        total += centres.iter().map(|c| (c - mean).abs()).sum::<f32>() / centres.len() as f32;
+        n += 1;
+    }
+    total / n as f32
+}
+
+#[test]
+fn straighten_removes_waves_in_text_lines() {
+    let (w, h) = (600, 800);
+    // Two crests across the page, 8 pixels high.
+    let img = wavy_text(w, h, |x| {
+        8.0 * (x / w as f32 * 4.0 * std::f32::consts::PI).sin()
+    });
+    let before = waviness(&img, w, h);
+    let out = straighten(&img, w as u32, h as u32);
+    let after = waviness(&out, w, h);
+    assert!(before > 4.0, "test page not wavy: {before}");
+    assert!(after < before / 3.0, "before {before}, after {after}");
+}
+
+#[test]
+fn straighten_leaves_pages_without_text_alone() {
+    let (w, h) = (300, 400);
+    let img: Vec<u8> = (0..w * h)
+        .flat_map(|i| [(i % 251) as u8, 120, 200, 255])
+        .collect();
+    assert_eq!(straighten(&img, w as u32, h as u32), img);
+}

@@ -57,6 +57,7 @@
       <t-tag wx:if="{{ocr === 'running'}}" size="small" variant="light" theme="primary">识别文字中…</t-tag>
       <t-tag wx:elif="{{ocr === 'done'}}" size="small" variant="light" theme="success">识别 {{ocrCount}} 行</t-tag>
       <t-tag wx:elif="{{ocr === 'unsupported'}}" size="small" variant="light" theme="warning">当前环境不支持识别</t-tag>
+      <t-tag wx:elif="{{ocr === 'timeout'}}" size="small" variant="light" theme="warning">识别超时，没有返回结果</t-tag>
       <t-tag wx:elif="{{ocr === 'error'}}" size="small" variant="light" theme="danger">识别失败</t-tag>
       <view class="spacer"></view>
       <block wx:if="{{hasBoxes}}">
