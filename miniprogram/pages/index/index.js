@@ -14,6 +14,10 @@ import { drawPrinted, ocrSupported, recognize } from '../../utils/ocr.js'
 const MAX_SIDE = 2000
 // Longest side of the copy used to find the page.
 const DETECT_SIDE = 480
+// Longest sides tried for text recognition, in order. VisionKit gives no answer at all for a
+// full-size page (about 2000 px), so it gets a smaller copy, and a smaller one still if the
+// first times out.
+const OCR_SIDES = [1280, 960]
 // How close (CSS px) a touch must be to a corner to grab it.
 const HANDLE_HIT = 40
 
@@ -345,11 +349,31 @@ Page({
     try {
       this.setData({ ocr: 'running' })
       const { px, flat } = state
-      const t0 = Date.now()
-      const lines = await recognize(px, flat.width, flat.height)
-      if (run !== state.ocrRun) return
-      state.ms.ocr = Date.now() - t0
-      console.log('OCR', `${flat.width}x${flat.height}`, `${state.ms.ocr}ms`, `${lines.length} lines`)
+      let lines = null
+      for (const [i, side] of OCR_SIDES.entries()) {
+        const size = fitSize(flat.width, flat.height, side)
+        const scale = flat.width / size.width
+        const small =
+          scale > 1 ? resize(px, flat.width, flat.height, size.width, size.height) : px
+        const t0 = Date.now()
+        try {
+          lines = await recognize(small, size.width, size.height)
+        } catch (e) {
+          if (run !== state.ocrRun) return
+          console.log('OCR', `${size.width}x${size.height}`, `${Date.now() - t0}ms`, e.message)
+          if (!e.timeout || i === OCR_SIDES.length - 1) throw e
+          continue
+        }
+        if (run !== state.ocrRun) return
+        state.ms.ocr = Date.now() - t0
+        console.log('OCR', `${size.width}x${size.height}`, `${state.ms.ocr}ms`, `${lines.length} lines`)
+        // Boxes back to the page's own pixels.
+        lines = lines.map((l) => ({
+          ...l,
+          box: l.box && l.box.map(([x, y]) => [x * scale, y * scale]),
+        }))
+        break
+      }
       this.applyOcr(lines)
     } catch (e) {
       if (run !== state.ocrRun) return

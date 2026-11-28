@@ -7,7 +7,7 @@
 
 // No event arrives when an image has no text, so give up waiting after this long. A dense
 // page can take several seconds on a phone.
-const OCR_TIMEOUT = 15000
+const OCR_TIMEOUT = 10000
 
 let session = null
 let pending = null
