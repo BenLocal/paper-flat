@@ -1,7 +1,5 @@
 //! Pixel helpers shared by the other modules.
 
-use alloc::{vec, vec::Vec};
-
 /// Luma of each RGBA pixel (BT.601 weights, integer).
 pub fn gray(rgba: &[u8]) -> Vec<u8> {
     rgba.as_chunks::<4>()

@@ -5,30 +5,15 @@
 //! - `warp`：按四个角做透视变换，把文档拉平
 //! - `enhance`：原图 / 灰度 / 增强 / 黑白
 //!
-//! Built for wasm32v1-none (WebAssembly MVP): WXWebAssembly on iOS rejects modules that use
-//! newer features such as reference types. It is `no_std` only on wasm, so `cargo test` on the
-//! host still uses std.
-#![cfg_attr(target_arch = "wasm32", no_std)]
-
-extern crate alloc;
+//! WXWebAssembly on iOS only accepts WebAssembly MVP modules; build.sh builds with MVP
+//! features and wx-wasm-bindgen lowers what the prebuilt std still uses.
 
 mod detect;
 mod enhance;
 mod geometry;
 mod image;
 
-use alloc::vec::Vec;
 use wasm_bindgen::prelude::*;
-
-#[cfg(target_arch = "wasm32")]
-#[global_allocator]
-static ALLOC: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
-
-#[cfg(target_arch = "wasm32")]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    core::arch::wasm32::unreachable()
-}
 
 /// Whether `rgba` holds exactly `w * h` RGBA pixels and the image is not empty.
 fn valid(rgba: &[u8], w: u32, h: u32) -> bool {

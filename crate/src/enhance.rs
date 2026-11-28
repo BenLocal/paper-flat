@@ -11,7 +11,6 @@
 //! in grey levels there; on white or slightly tinted paper ink keeps its colour.
 
 use crate::image::{box_blur, gray, gray_to_rgba, max3, sample};
-use alloc::{vec, vec::Vec};
 
 pub const GRAY: u8 = 1;
 pub const DOCUMENT: u8 = 2;

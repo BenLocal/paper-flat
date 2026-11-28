@@ -14,7 +14,6 @@
 //! can drag the corners in the UI when this gets them wrong.
 
 use crate::image::{box_blur, gray, otsu};
-use alloc::{vec, vec::Vec};
 
 /// Corners are pulled this fraction of the way towards the centre. Found on a downscaled
 /// copy, they are a few pixels off; erring inwards trims a sliver of page instead of leaving

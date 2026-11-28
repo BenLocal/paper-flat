@@ -1,5 +1,4 @@
 use super::*;
-use alloc::{vec, vec::Vec};
 
 /// Dark desk with a light page whose corners are `quad`, plus a few dark "text" lines.
 fn synthetic(w: usize, h: usize, quad: [(f32, f32); 4]) -> Vec<u8> {

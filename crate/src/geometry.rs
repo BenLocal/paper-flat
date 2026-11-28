@@ -1,7 +1,6 @@
 //! Perspective transform: flattens the page quad into a rectangle.
 
 use crate::image::sample_rgba;
-use alloc::{vec, vec::Vec};
 
 fn abs(x: f64) -> f64 {
     if x < 0.0 {

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Build the image-processing crate to wasm and generate the mini program bindings into
-# miniprogram/pkg. Needs the wasm32v1-none target and the wx-wasm-bindgen command:
+# miniprogram/pkg. Needs the wasm32-unknown-unknown target, binaryen (wasm-opt) and the
+# wx-wasm-bindgen command:
 #
-#   rustup target add wasm32v1-none
+#   rustup target add wasm32-unknown-unknown
+#   brew install binaryen
 #   cargo install --git https://github.com/BenLocal/wx-wasm-bindgen
 #
 # Set WX_WASM_BINDGEN to use another wx-wasm-bindgen binary.
@@ -16,6 +18,9 @@ if ! command -v "$bindgen" >/dev/null; then
     exit 1
 fi
 
-# wasm32v1-none only uses WebAssembly MVP features, which WXWebAssembly on iOS requires.
-cargo build --release --target wasm32v1-none --manifest-path crate/Cargo.toml
-"$bindgen" --target web --out-dir miniprogram/pkg crate/target/wasm32v1-none/release/paper_flat.wasm
+# WXWebAssembly on iOS only accepts WebAssembly MVP modules. Build our code (and wasm-bindgen,
+# so its bindings don't use externref) with MVP features only; wx-wasm-bindgen then lowers
+# what the prebuilt std still uses with wasm-opt.
+RUSTFLAGS="-C target-cpu=mvp -C target-feature=+mutable-globals" \
+    cargo build --release --target wasm32-unknown-unknown --manifest-path crate/Cargo.toml
+"$bindgen" --target web --out-dir miniprogram/pkg crate/target/wasm32-unknown-unknown/release/paper_flat.wasm

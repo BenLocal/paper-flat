@@ -11,12 +11,13 @@
 ## 构建
 
 ```bash
-rustup target add wasm32v1-none
+rustup target add wasm32-unknown-unknown
+brew install binaryen
 cargo install --git https://github.com/BenLocal/wx-wasm-bindgen
 ./build.sh
 ```
 
-生成的 wasm 和 JS 绑定输出到 `miniprogram/pkg/`（没有提交到仓库）。用 `wasm32v1-none` 是因为 iOS 上的 `WXWebAssembly` 只支持 WebAssembly MVP。这个 target 没有 `std`，所以 crate 在 wasm 上是 `no_std` 的。`crate/Cargo.toml` 里的 `wasm-bindgen` 版本必须和 wx-wasm-bindgen 使用的版本一致（当前是 `=0.2.130`）。
+生成的 wasm 和 JS 绑定输出到 `miniprogram/pkg/`（没有提交到仓库）。iOS 上的 `WXWebAssembly` 只支持 WebAssembly MVP，所以 `build.sh` 用 `-C target-cpu=mvp` 编译，预编译的 `std` 里还剩下的新指令由 wx-wasm-bindgen 调用 binaryen 的 `wasm-opt` 降级（见 wx-wasm-bindgen 的 [docs/ios.md](https://github.com/BenLocal/wx-wasm-bindgen/blob/main/docs/ios.md)）。`crate/Cargo.toml` 里的 `wasm-bindgen` 版本必须和 wx-wasm-bindgen 使用的版本一致（当前是 `=0.2.130`）。
 
 Rust 单元测试在主机上跑：
 
@@ -65,7 +66,7 @@ npm run devtools
 | 印刷体 | JS `utils/ocr.js` | 用每行外圈的纸面颜色盖住原文字，再按原来的角度和高度写上印刷体 |
 | 导出 | JS | 原尺寸像素画到结果 canvas 上，`wx.canvasToTempFilePath` 导出后保存到相册 |
 
-wasm 的大小大约 49 KB。在开发者工具里，处理 1200×1600 的示例图耗时为：找边约 25ms，拉平约 30ms，增强约 60ms。真机上的耗时还需要实测。
+wasm 的大小大约 52 KB。在开发者工具里，处理 1200×1600 的示例图耗时为：找边约 25ms，拉平约 30ms，增强约 60ms。真机上的耗时还需要实测。
 
 ## 已知限制
 
